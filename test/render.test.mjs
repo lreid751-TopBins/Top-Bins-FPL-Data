@@ -16,7 +16,10 @@ const root = path.join(__dirname, "..");
 import { MOCK, CURRENT_GW, squadPicks, seedDecisions, pointsPayload, teamsWindowPayload } from "./mock-data.mjs";
 
 /* ---------------- jsdom harness ---------------- */
-const html = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
+// app.html, not index.html: the root is the marketing front door now,
+// and the app - its panels, its nav, everything these checks render
+// into - lives one file over.
+const html = fs.readFileSync(path.join(root, "public/app.html"), "utf8");
 const dom = new JSDOM(html, { url: "http://localhost:3000/", pretendToBeVisual: true });
 
 global.window = dom.window;
@@ -4763,6 +4766,49 @@ check("the thesis line is in the title and every social tag, within budget", () 
   // is for, and a stranger has no reason to click it.
   if (!/mistake/i.test(title)) throw new Error("the title lost the thesis claim");
   return `title ${title.length}/60, description ${desc.length}/160, all six tags agree`;
+});
+
+check("the front door and the app are separate pages that agree", () => {
+  const home = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
+  const app = fs.readFileSync(path.join(root, "public/app.html"), "utf8");
+
+  // The root must be the marketing page, the app must be the app. Getting
+  // these the wrong way round is silent: both are valid HTML and both
+  // render, you just land strangers in an eight-tab analytics tool.
+  if (!/mk-hero/.test(home)) throw new Error("the root is not the marketing front door");
+  if (!/panel-hub/.test(app)) throw new Error("app.html is not the app");
+  if (/panel-hub/.test(home)) throw new Error("the app leaked into the front door");
+
+  // Two pages competing for one canonical is how a site de-indexes its
+  // own landing page.
+  const can = (h) => (h.match(/<link rel="canonical" href="([^"]*)"/) || [])[1] || "";
+  if (can(home) !== "https://fpl.topbinswithtwins.com/") throw new Error(`front door canonical is "${can(home)}"`);
+  if (can(app) === can(home)) throw new Error("the app claims the front door's canonical");
+
+  // Every CTA on the front door has to actually reach the app.
+  const ctas = [...home.matchAll(/href="\.\/([^"]+)"/g)].map((m) => m[1]);
+  const toApp = ctas.filter((h) => h === "app.html");
+  if (!toApp.length) throw new Error("the front door has no link into the app");
+  for (const h of ctas) {
+    if (!fs.existsSync(path.join(root, "public", h.split("#")[0]))) {
+      throw new Error(`front door links to a file that does not exist: ${h}`);
+    }
+  }
+  return `front door and app split cleanly, ${toApp.length} links into the app`;
+});
+
+check("nothing still points the app at the site root", () => {
+  // The app moved to /app.html. A stale href="/" sends a reader from an
+  // SEO page to the marketing page instead of the tool it promised.
+  const files = ["scripts/build-seo-pages.mjs"].concat(
+    fs.readdirSync(path.join(root, "public"), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => `public/${d.name}/index.html`)
+      .filter((f) => fs.existsSync(path.join(root, f)))
+  );
+  const stale = files.filter((f) => fs.readFileSync(path.join(root, f), "utf8").includes('href="/"'));
+  if (stale.length) throw new Error(`still linking the app at the root: ${stale.join(", ")}`);
+  return `${files.length} files checked, none stale`;
 });
 
 /* ---------------- Report ---------------- */

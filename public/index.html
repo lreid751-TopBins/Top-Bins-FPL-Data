@@ -2,64 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Only make the same mistake once | Top Bins FPL</title>
 <meta name="description" content="FPL drives us all mad. Top Bins records what you decided and why, locks it at kickoff, and shows you afterwards whether you were right." />
-<meta name="theme-color" content="#08170e" />
 <link rel="canonical" href="https://fpl.topbinswithtwins.com/" />
-
-<!-- Open Graph / Twitter card. -->
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="Top Bins FPL Data Room" />
 <meta property="og:title" content="Only make the same mistake once | Top Bins FPL" />
 <meta property="og:description" content="FPL drives us all mad. Top Bins records what you decided and why, locks it at kickoff, and shows you afterwards whether you were right." />
 <meta property="og:url" content="https://fpl.topbinswithtwins.com/" />
-<!-- Without an og:image every shared link - video descriptions, Discord,
-     pinned comments, Reddit - unfurls as a bare line of text. summary_large_image
-     is the big card; plain "summary" is the small thumbnail one. -->
-<meta property="og:image" content="https://fpl.topbinswithtwins.com/og-card.png" />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Top Bins with Twins — FPL Data Room" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="Only make the same mistake once | Top Bins FPL" />
 <meta name="twitter:description" content="FPL drives us all mad. Top Bins records what you decided and why, locks it at kickoff, and shows you afterwards whether you were right." />
-<meta name="twitter:image" content="https://fpl.topbinswithtwins.com/og-card.png" />
-
-<!-- Structured data so search engines and AI answer/search agents can
-     identify what this site is without having to render the JS app. -->
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  "name": "Top Bins FPL Data Room",
-  "url": "https://fpl.topbinswithtwins.com/",
-  "description": "Squad tracking, scouting and fixture planning for Fantasy Premier League, from the Top Bins with Twins podcast.",
-  "isPartOf": {
-    "@type": "CreativeWorkSeries",
-    "name": "Top Bins with Twins",
-    "description": "A YouTube/podcast channel covering Fantasy Premier League and USMNT."
-  }
-}
-</script>
-
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./css/styles.css">
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./css/styles.css" />
 </head>
-<body>
-
-<div class="overlay" id="overlay">
-  <div class="goalframe" aria-hidden="true">
-    <div class="net"></div><div class="post l"></div><div class="post r"></div><div class="post t"></div>
-    <div class="ball"></div>
-  </div>
-  <div>
-    <div class="load-txt" id="loadTxt">Warming up the data room</div>
-    <div class="load-sub" id="loadSub">Connecting to the FPL API…</div>
-  </div>
-</div>
+<body class="mk">
 
 <header class="mast">
   <div class="mast-inner">
@@ -73,99 +32,144 @@
       <div class="wm">TOP <b>BINS</b></div>
       <div class="sub">with twins · fpl data room</div>
     </div>
-
     <div class="mast-spacer"></div>
-
-    <div class="gw-badge" id="gwBadge" hidden>
-      <div>
-        <div class="lab">Next</div>
-        <div class="val" id="gwVal">—</div>
-      </div>
-      <div class="deadline" id="gwDeadline"></div>
-    </div>
-
-    <div class="status">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusTxt">Loading…</span>
-    </div>
+    <nav class="mk-nav" aria-label="Sections">
+      <a href="#tools">The tools</a>
+      <a href="#journal">The journal</a>
+      <a href="#engine">The engine</a>
+      <a href="#pricing">Pricing</a>
+    </nav>
+    <a class="btn primary mk-cta-top" href="./app.html">Open the data room</a>
   </div>
 </header>
 
-<!-- Four doors, not eight tabs. Past about five items a horizontal nav
-     stops being navigation and becomes a list you re-read every time.
-     The eight panels are unchanged behind it: a door just names a group,
-     and the sub-nav below picks within it. Every panel still has its own
-     [data-tab] button here, so goTo() and the Hub's hand-offs keep
-     working untouched - the nav is presentation over the same S.ui.tab. -->
-<nav class="tabs" role="tablist" aria-label="Sections">
-  <button class="tab" role="tab" aria-selected="true"  data-door="hub">Hub</button>
-  <button class="tab" role="tab" aria-selected="false" data-door="team">My Team</button>
-  <button class="tab" role="tab" aria-selected="false" data-door="research">Research</button>
-  <button class="tab" role="tab" aria-selected="false" data-door="plan">Plan</button>
-</nav>
-<nav class="subtabs" id="subtabs" role="tablist" aria-label="Pages in this section" hidden>
-  <button class="subtab" role="tab" aria-selected="true"  data-door="hub"      data-tab="hub"       hidden>Hub</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="team"     data-tab="squad">Squad</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="team"     data-tab="journal">Journal</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="scout">Player Finder</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="teams">Teams</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="fixtures">Fixture Ticker</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="analytics">Analytics</button>
-  <button class="subtab" role="tab" aria-selected="false" data-door="plan"     data-tab="planner"   hidden>Planner</button>
-</nav>
+<main class="mk-wrap">
 
-<main class="wrap">
-  <div class="board">
-    <section id="panel-hub"      role="tabpanel"></section>
-    <section id="panel-squad"    role="tabpanel" hidden></section>
-    <section id="panel-scout"    role="tabpanel" hidden></section>
-    <section id="panel-fixtures" role="tabpanel" hidden></section>
-    <section id="panel-teams"    role="tabpanel" hidden></section>
-    <section id="panel-planner"  role="tabpanel" hidden></section>
-    <section id="panel-analytics" role="tabpanel" hidden></section>
-    <section id="panel-journal"  role="tabpanel" hidden></section>
-  </div>
-  <!-- Both links sit in the static shell on purpose. The Hub's latest-video
-       banner is rendered client-side from the feed, so crawlers (and anyone
-       who never reaches the Hub) would otherwise see no route to the
-       channel at all from the site's most-linked URL. -->
-  <p class="foot-discord">
-    <a href="https://www.youtube.com/@TopBinsWithTwins" target="_blank" rel="noopener noreferrer">Watch Top Bins with Twins on YouTube →</a>
-  </p>
-  <p class="foot-discord">
-    <a href="https://discord.gg/2SXcY9uv" target="_blank" rel="noopener noreferrer">Join the Top Bins Discord →</a>
-  </p>
-  <p class="foot-src">
-    Live data from the official Fantasy Premier League API. Not affiliated with the Premier League or FPL.
-  </p>
+  <!-- Hero. The thesis line is the page's whole argument; everything
+       below it is elaboration, so nothing competes with it visually. -->
+  <section class="mk-hero">
+    <p class="mk-eyebrow">Fantasy Premier League</p>
+    <h1 class="mk-h1">FPL drives us all mad.<br><span class="gold">We make sure you only make the same mistake once.</span></h1>
+    <p class="mk-lede">
+      Every FPL site will tell you who to transfer. Top Bins records what <em>you</em> decided and why,
+      locks it at kickoff so you cannot quietly rewrite history, and shows you afterwards whether you
+      were right — and which mistakes you keep making.
+    </p>
+    <div class="mk-cta-row">
+      <a class="btn primary" href="./app.html">Open the data room</a>
+      <a class="btn ghost" href="#journal">See how the journal works</a>
+    </div>
+    <p class="mk-free">Free, no account needed. Your data stays in your browser.</p>
+  </section>
+
+  <!-- Four tools, named the way the app names them now. -->
+  <section class="mk-sec" id="tools">
+    <h2 class="mk-h2">Four tools, one question each</h2>
+    <div class="mk-grid">
+      <article class="mk-card">
+        <h3>My Team</h3>
+        <p>Your real squad, pulled straight from FPL. Rank, points, who is carrying you and who is quietly costing you points every week.</p>
+      </article>
+      <article class="mk-card">
+        <h3>Research</h3>
+        <p>Every player, filterable on the numbers that actually move points — expected goals and assists, minutes, defensive contributions, price pressure.</p>
+      </article>
+      <article class="mk-card">
+        <h3>Plan</h3>
+        <p>Build a squad by hand, set the XI, then clone it and change one player to see what that swap is really worth over the next few gameweeks.</p>
+      </article>
+      <article class="mk-card">
+        <h3>The Journal</h3>
+        <p>The part no other FPL tool has. Log the decision, your confidence and your reasoning at the moment you make it — then find out.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- The differentiator gets its own section and the paper surface,
+       because it is the one claim a competitor cannot copy. -->
+  <section class="mk-sec" id="journal">
+    <div class="chart-box paper mk-feature">
+      <p class="mk-eyebrow">The difference</p>
+      <h2 class="mk-h2">Hindsight is a liar. The journal isn't.</h2>
+      <p class="mk-body">
+        Everyone remembers being sure. Nobody remembers being unsure, and that is exactly the part
+        worth knowing. So the journal asks for it up front.
+      </p>
+      <ol class="mk-steps">
+        <li><b>You log the decision.</b> The transfer, the captain, the hit you are about to take — with how confident you are and why, in your own words.</li>
+        <li><b>It locks at kickoff.</b> Server-side, not politely. Once the gameweek starts, that entry is what you believed, and it cannot be edited afterwards.</li>
+        <li><b>It scores you by regret.</b> Not whether the player hauled, but whether the decision was better or worse than the thing you nearly did instead.</li>
+        <li><b>It finds the pattern.</b> Five gameweeks of chasing last week's hauls looks like bad luck one at a time. Side by side it looks like a habit.</li>
+      </ol>
+      <p class="mk-note">
+        Your journal is yours. No login, no email, no account — entries are owned by a random token your
+        browser generates and keeps. We only ever store a hash of it.
+      </p>
+    </div>
+  </section>
+
+  <!-- The engine. CLAUDE.md's framing rule is load-bearing here: this is
+       an estimate for comparing options, never a weekly forecast. -->
+  <section class="mk-sec" id="engine">
+    <h2 class="mk-h2">The projection engine, with the lid off</h2>
+    <p class="mk-body mk-narrow">
+      Most tools hand you a number and ask you to trust it. Ours is a transparent heuristic, and every
+      assumption in it is FPL's own scoring law rather than a model we are protecting.
+    </p>
+    <div class="mk-grid mk-grid-3">
+      <article class="mk-card">
+        <h3>Attack</h3>
+        <p class="mono-ish">xG per 90 × the goal points for that position, plus xA per 90 × 3 — scaled by expected minutes and the difficulty of the fixture.</p>
+      </article>
+      <article class="mk-card">
+        <h3>Clean sheets</h3>
+        <p class="mono-ish">Probability from the defensive side of the fixture, counted only for keepers and defenders likely to play the hour.</p>
+      </article>
+      <article class="mk-card">
+        <h3>Minutes</h3>
+        <p class="mono-ish">Expected minutes drive everything. A brilliant player who plays 55 minutes is worth less than a steady one who plays 90.</p>
+      </article>
+    </div>
+    <p class="mk-caveat">
+      It is an estimate for comparing options, not a weekly forecast. It cannot see form heating up or a
+      rotation nobody has announced. Blanks score zero, doubles add both fixtures, and bonus points are
+      approximated. We would rather tell you that than pretend otherwise.
+    </p>
+  </section>
+
+  <!-- Honest pricing: nothing is for sale yet, and saying so is better
+       than a fake button. -->
+  <section class="mk-sec" id="pricing">
+    <h2 class="mk-h2">Pricing</h2>
+    <div class="mk-price-row">
+      <article class="mk-card mk-price">
+        <p class="mk-eyebrow">Now</p>
+        <div class="mk-price-big">Free</div>
+        <p>All four tools, the full projection engine, and the journal. No account, no card, no email.</p>
+        <a class="btn primary" href="./app.html">Open the data room</a>
+      </article>
+      <article class="mk-card mk-price">
+        <p class="mk-eyebrow">Pre-season</p>
+        <div class="mk-price-big">Membership</div>
+        <p>Unlimited saved squads, your full journal history, projection overrides, and a members-only edition before every deadline.</p>
+        <p class="mk-note">Not on sale yet. Nothing to pay until pre-season, and founding members keep their price.</p>
+      </article>
+    </div>
+  </section>
+
 </main>
 
-<!-- Player profile drawer: a single shared panel any tab can open by player
-     id, rather than each view building its own. Lives outside .board so
-     its fixed positioning is never affected by an ancestor's layout. -->
-<div class="player-detail-backdrop" id="pdBackdrop" hidden></div>
-<aside class="player-detail" id="playerDetail" hidden aria-hidden="true" aria-label="Player profile"></aside>
+<footer class="mk-foot">
+  <div class="mk-foot-inner">
+    <p>
+      Built by <a href="https://www.youtube.com/@TopBinswithTwins" rel="noopener">Top Bins with Twins</a>.
+      Live data from the official Fantasy Premier League API. Not affiliated with the Premier League or FPL.
+    </p>
+    <p class="mk-note">Club colours are inspired by each club's identity, not their official branding.</p>
+  </div>
+</footer>
 
-<!-- Post-deadline transfer prompt: a centred modal rather than a side
-     drawer, because it's the one thing on screen when it appears. -->
-<div class="xfer-backdrop" id="xferBackdrop" hidden></div>
-<aside class="xfer-prompt" id="xferPrompt" hidden aria-hidden="true" aria-label="Log your transfers"></aside>
-
-<!-- Team Rater drawer: same shared-panel pattern as the player profile above. -->
-<div class="player-detail-backdrop" id="trBackdrop" hidden></div>
-<aside class="player-detail" id="teamRater" hidden aria-hidden="true" aria-label="Team Rater"></aside>
-
-<!-- Written by the Pages workflow. Absent locally, which falls back to /api. -->
-<script src="./env.js"></script>
-<script type="module" src="./js/app.js"></script>
-
-<!-- Privacy-friendly analytics (GoatCounter): no cookies, no personal data.
-     no_onload skips its own automatic pageview - this is a single-page app
-     where tabs are JS state, not real URL changes, so app.js fires a
-     virtual pageview per tab instead (see trackTab in app.js), which is
-     what actually tells us which tabs get used. -->
 <script data-goatcounter="https://topbinswithtwins.goatcounter.com/count"
-        data-goatcounter-settings='{"no_onload": true}'
         async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>

@@ -80,7 +80,7 @@ function relatedLinks(currentPath) {
   <nav class="seo-more" aria-label="More from the data room">
     <span class="seo-more-lab">More from the data room</span>
     ${others.map((p) => `<a href="${p.path}">${esc(p.label)}</a>`).join("")}
-    <a href="/">The full app &rarr;</a>
+    <a href="/app.html">The full app &rarr;</a>
   </nav>`;
 }
 
@@ -194,7 +194,7 @@ function pageShell({ title, description, path: pagePath, body, video }) {
   </div>
 </header>
 <main class="seo-page">
-  <p><a class="seo-back" href="/">&larr; Back to the full data room</a></p>
+  <p><a class="seo-back" href="/app.html">&larr; Back to the full data room</a></p>
   ${body}
   ${relatedLinks(pagePath)}
   ${channelCta(video)}
@@ -261,7 +261,7 @@ async function buildPriceChangesPage(video) {
     <h2 class="neg">Fallers (${fallers.length})</h2>
     ${table(fallers, "No fallers in the last 14 days.")}
 
-    <p class="hint">See live prices, ownership, and full player stats in the <a href="/">Player Finder</a>.</p>
+    <p class="hint">See live prices, ownership, and full player stats in the <a href="/app.html">Player Finder</a>.</p>
   `;
 
   return pageShell({
@@ -310,7 +310,7 @@ function buildCaptainPicksPage(video) {
       create and the fixture in front of them. It cannot see a press conference, a rotation call, or form
       turning this week - and it does not try to. Bonus, saves and cards are approximated or left out.</p>
     <p class="hint">Set your own window, filter by position and check minutes risk in the
-      <a href="/">full data room</a>.</p>
+      <a href="/app.html">full data room</a>.</p>
   `;
 
   return pageShell({
@@ -351,7 +351,7 @@ function buildDifferentialsPage(video) {
     <p class="hint">A differential is a bet on something the market hasn't priced in yet - it's a way to gain
       rank, not a way to score more points on average. Minimum ${MIN_MINUTES} minutes played.</p>
     <p class="hint">Filter by price, position and ownership yourself in the
-      <a href="/">Player Finder</a>.</p>
+      <a href="/app.html">Player Finder</a>.</p>
   `;
 
   return pageShell({
@@ -390,7 +390,7 @@ function buildDuePage(video) {
 
     <p class="hint">Underperformance is evidence, not a promise - a player can be due a goal all season and
       never score it. Weigh it against minutes, fixtures and set-piece duty, all of which are in the
-      <a href="/">full data room</a>.</p>
+      <a href="/app.html">full data room</a>.</p>
   `;
 
   return pageShell({
