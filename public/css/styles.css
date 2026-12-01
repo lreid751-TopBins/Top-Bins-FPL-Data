@@ -504,6 +504,32 @@ body.mk { background: var(--panel); }
 .mk-foot p { font-size: 11.5px; color: var(--muted-2); margin: 0 0 5px; line-height: 1.6; }
 .mk-foot a { color: var(--gold); }
 
+/* Newsletter signup. Shares the marketing tokens; the box is raised a
+   step off the page so it reads as the one thing being asked for. */
+.nl-box {
+  border: 1px solid var(--line); border-radius: 14px; padding: 24px;
+  background: var(--panel-2); max-width: 620px;
+}
+.nl-body { margin-bottom: 18px; max-width: 58ch; }
+.nl-form { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.nl-form .fld { margin-bottom: 0; flex: 1 1 240px; min-width: 0; }
+/* The label is for screen readers; the heading above already says what
+   this is, and a visible "Email" over a box that says "you@example.com"
+   is noise. Still a real label, not a placeholder standing in for one. */
+.nl-form .fld-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+.nl-submit { flex: 0 0 auto; margin-top: 0; height: 38px; }
+.nl-consent { margin-top: 12px; max-width: 54ch; }
+.nl-done {
+  margin: 4px 0 0; font-size: 13.5px; color: var(--pos); font-weight: 600;
+}
+@media (max-width: 520px) {
+  .nl-form { flex-direction: column; }
+  .nl-form .fld, .nl-submit { width: 100%; }
+}
+
 /* ---------------- Shared primitives (components.js) ----------------
    Dialogs, toasts, avatars, pending states and form fields. Every rule
    here reads the theme variables rather than naming a colour, so a

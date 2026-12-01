@@ -108,6 +108,11 @@
     </div>
   </section>
 
+  <!-- The newsletter mounts here when an email provider is configured
+       (see js/newsletter.js). Renders nothing until then - a signup box
+       that cannot sign anyone up is worse than no signup box. -->
+  <div data-newsletter-host></div>
+
   <!-- The engine. CLAUDE.md's framing rule is load-bearing here: this is
        an estimate for comparing options, never a weekly forecast. -->
   <section class="mk-sec" id="engine">
@@ -169,6 +174,7 @@
   </div>
 </footer>
 
+<script type="module" src="./js/newsletter.js"></script>
 <script data-goatcounter="https://topbinswithtwins.goatcounter.com/count"
         async src="//gc.zgo.at/count.js"></script>
 </body>

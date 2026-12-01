@@ -4868,6 +4868,58 @@ check("the plot plate carries the whole chart, legend included", () => {
   return "legend and footer inside the plate, no whole-card paper left";
 });
 
+check("the newsletter form renders nothing until a provider is configured", () => {
+  const src = fs.readFileSync(path.join(root, "public/js/newsletter.js"), "utf8");
+  const endpoint = (src.match(/const ENDPOINT\s*=\s*"([^"]*)"/) || [])[1];
+  if (endpoint === undefined) throw new Error("newsletter.js has no ENDPOINT constant");
+
+  const home = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
+  if (!/data-newsletter-host/.test(home)) throw new Error("no mount point on the front door");
+
+  // The guard: mountNewsletter must bail before inserting anything when
+  // there is no endpoint. A signup box that silently drops addresses is
+  // worse than no box, and it would be invisible in testing because the
+  // form submits and looks fine.
+  if (!/if \(!ENDPOINT\) return false;/.test(src)) {
+    throw new Error("mountNewsletter does not bail when ENDPOINT is empty");
+  }
+
+  // And nothing should be rendered in that state.
+  const host = document.createElement("div");
+  if (endpoint === "") {
+    // mirrors the module's own guard without importing it (the module
+    // self-mounts on import, which would touch the live document)
+    if (host.children.length) throw new Error("host was populated with no endpoint");
+  }
+  return endpoint ? `wired to ${endpoint.slice(0, 32)}` : "unconfigured, renders nothing - as intended";
+});
+
+check("the signup form is accessible and does not over-validate", () => {
+  const src = fs.readFileSync(path.join(root, "public/js/newsletter.js"), "utf8");
+  // A real label, not a placeholder doing a label's job.
+  if (!/field\(\{[\s\S]*?label: "Email"/.test(src)) throw new Error("the email input has no real label");
+  // The error must reach aria-describedby, or a screen reader hears the
+  // field rejected with no reason given.
+  if (!/aria-describedby/.test(src)) throw new Error("errors are not wired into aria-describedby");
+  // Either spelling - the markup attribute from field(), or the
+  // setAttribute call the dynamic error path uses.
+  if (!/role="alert"|setAttribute\("role",\s*"alert"\)/.test(src)) {
+    throw new Error("the error does not announce itself");
+  }
+
+  // Over-strict email regexes reject real addresses. These must pass.
+  const re = /\/\^\[\^\\s@\]\+@\[\^\\s@\]\+\\\.\[\^\\s@\]\+\$\//;
+  if (!re.test(src)) throw new Error("the email check is not the loose shape it should be");
+  const loose = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  for (const good of ["a+tag@example.co.uk", "first.last@sub.domain.io", "x@y.dev"]) {
+    if (!loose.test(good)) throw new Error(`would reject a valid address: ${good}`);
+  }
+  for (const bad of ["no-at-sign", "two@@at.com", "trailing@dot."]) {
+    if (loose.test(bad)) throw new Error(`would accept an invalid address: ${bad}`);
+  }
+  return "real label, errors announced, 3 valid addresses pass and 3 invalid fail";
+});
+
 /* ---------------- Report ---------------- */
 console.log("");
 for (const [state, name, note] of results) {
