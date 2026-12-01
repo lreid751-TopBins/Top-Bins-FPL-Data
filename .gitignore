@@ -4,3 +4,6 @@ node_modules/
 .DS_Store
 supabase/.temp/
 supabase/.branches/
+
+# Local design mockups and one-off render scripts. Not part of the site.
+scratch/
