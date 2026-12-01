@@ -595,6 +595,31 @@ export function buildFixtureIndex(fixtures) {
    Team results and current strength
    ========================================================= */
 /** Match results for a team across a gameweek range, from finished fixtures already indexed. */
+/** The last `count` finished results for a team, oldest first, as
+ *  "W" | "D" | "L".
+ *
+ *  `before` matters: when the Hub is showing GW6 because someone stepped
+ *  back through the season, the form line has to be the form as it stood
+ *  going INTO GW6, not today's. Passing the viewed gameweek keeps a
+ *  scrolled-back week honest instead of anachronistic.
+ *
+ *  teamResults() counts the same matches but only returns totals, and a
+ *  form line needs the order they came in. */
+export function teamForm(teamId, { before = 39, count = 5 } = {}) {
+  const byGw = S.fxByTeamGw[teamId] || {};
+  const out = [];
+  for (const gw of Object.keys(byGw).map(Number).sort((a, b) => a - b)) {
+    if (gw >= before) break;
+    for (const fx of byGw[gw]) {
+      if (!fx.finished) continue;
+      const gf = n(fx.gf);
+      const ga = n(fx.ga);
+      out.push(gf > ga ? "W" : gf === ga ? "D" : "L");
+    }
+  }
+  return out.slice(-count);
+}
+
 export function teamResults(teamId, { from = 1, to = 38 } = {}) {
   let gp = 0, w = 0, d = 0, l = 0, gf = 0, ga = 0;
   const byGw = S.fxByTeamGw[teamId] || {};

@@ -1748,7 +1748,7 @@ check("hub shows crests, rank and mini-leagues once a manager is connected", () 
   if (html.includes("undefined")) throw new Error("undefined leaked into the hub");
   if (html.includes("NaN")) throw new Error("NaN leaked into the hub");
 
-  const crests = panel("panel-hub").querySelectorAll(".hub-fx-team .team-crest");
+  const crests = panel("panel-hub").querySelectorAll(".hfx-side .team-crest");
   if (!crests.length) throw new Error("no team crests rendered in the fixtures widget");
   // Regression: teamCrest() used to render with class="crest", which
   // collides with the masthead logo's .crest rule (fixed 40x40) - CSS
@@ -1759,8 +1759,8 @@ check("hub shows crests, rank and mini-leagues once a manager is connected", () 
   if (crests[0].classList.contains("crest")) {
     throw new Error("team crests must not reuse the masthead logo's .crest class");
   }
-  if (crests[0].getAttribute("width") !== "22") {
-    throw new Error(`expected the requested 22px crest size on the element, got ${crests[0].getAttribute("width")}`);
+  if (crests[0].getAttribute("width") !== "18") {
+    throw new Error(`expected the requested 18px crest size on the element, got ${crests[0].getAttribute("width")}`);
   }
 
   const rankBig = panel("panel-hub").querySelector(".hub-rank-big");
@@ -4650,6 +4650,88 @@ check("confirmDialog answers true only when confirmed", () => {
   if (dismissedValue !== false) throw new Error(`dismissing resolved ${dismissedValue}, expected false`);
   if (!dangerStyled) throw new Error("a destructive confirm should carry the danger variant");
   return "true on confirm, false on cancel and on dismiss, danger variant applied";
+});
+
+/* ---------------- Navigation: four doors ---------------- */
+check("the nav offers four doors, not eight tabs", () => {
+  const doors = [...document.querySelectorAll(".tabs .tab")];
+  if (doors.length !== 4) throw new Error(`expected 4 doors, found ${doors.length}`);
+  const keys = doors.map((d) => d.dataset.door);
+  for (const k of ["hub", "team", "research", "plan"]) {
+    if (!keys.includes(k)) throw new Error(`missing the "${k}" door`);
+  }
+  return `four doors: ${keys.join(", ")}`;
+});
+
+check("every panel is still reachable by [data-tab]", () => {
+  // This is the invariant goTo() rests on: it finds a page by its
+  // [data-tab] button and clicks it. Group a panel into a door without
+  // giving it a button and that page becomes unreachable from the Hub's
+  // hand-offs - silently, because nothing throws.
+  const panels = [...document.querySelectorAll('section[id^="panel-"]')].map((el) => el.id.replace("panel-", ""));
+  const reachable = new Set([...document.querySelectorAll("[data-tab]")].map((b) => b.dataset.tab));
+  const stranded = panels.filter((p) => !reachable.has(p));
+  if (stranded.length) throw new Error(`no nav button reaches: ${stranded.join(", ")}`);
+  return `${panels.length} panels, all reachable`;
+});
+
+check("every nav button points at a panel that exists", () => {
+  // The other direction: a button naming a panel that was renamed or
+  // removed is a dead click, and switchTo() bails silently on it.
+  const dead = [...document.querySelectorAll("[data-tab]")]
+    .map((b) => b.dataset.tab)
+    .filter((t) => !document.getElementById(`panel-${t}`));
+  if (dead.length) throw new Error(`nav buttons point at missing panels: ${dead.join(", ")}`);
+  return "no dead nav buttons";
+});
+
+check("every page belongs to exactly one door", () => {
+  const byTab = {};
+  [...document.querySelectorAll(".subtab")].forEach((b) => {
+    byTab[b.dataset.tab] = (byTab[b.dataset.tab] || []).concat(b.dataset.door);
+  });
+  const multi = Object.entries(byTab).filter(([, doors]) => doors.length > 1);
+  if (multi.length) throw new Error(`a page is in two doors: ${multi.map(([t]) => t).join(", ")}`);
+  const orphan = Object.entries(byTab).filter(([, doors]) => !doors[0]);
+  if (orphan.length) throw new Error(`a page has no door: ${orphan.map(([t]) => t).join(", ")}`);
+  // A door named on a sub-tab must be a real door in the top nav.
+  const doors = new Set([...document.querySelectorAll(".tabs .tab")].map((d) => d.dataset.door));
+  const unknown = [...new Set(Object.values(byTab).flat())].filter((d) => !doors.has(d));
+  if (unknown.length) throw new Error(`sub-tabs name doors that do not exist: ${unknown.join(", ")}`);
+  return `${Object.keys(byTab).length} pages, each in one real door`;
+});
+
+check("the fixtures day rail shows a clean weekday and a score once played", () => {
+  renderHub(panel("panel-hub"));
+  const card = [...panel("panel-hub").querySelectorAll(".chart-box")]
+    .find((b) => b.querySelector("h3")?.textContent.includes("Fixtures"));
+  if (!card) throw new Error("no fixtures widget on the hub");
+
+  // toLocaleDateString renders "Mon, 1 Mar" in most locales, and splitting
+  // on spaces keeps the comma stuck to the weekday.
+  const rails = [...card.querySelectorAll(".hfx-rail b")].map((b) => b.textContent);
+  const commad = rails.filter((r) => /[,]/.test(r));
+  if (commad.length) throw new Error(`weekday kept its comma: ${commad.join(", ")}`);
+
+  // The stepper reaches all 38, and the old difficulty dot is gone.
+  const opts = card.querySelectorAll("[data-hubfx-jump] option");
+  if (opts.length !== 38) throw new Error(`expected 38 gameweeks in the picker, got ${opts.length}`);
+  if (card.querySelector(".fdr-dot")) throw new Error("the retired difficulty dot is still rendering");
+
+  // Form is double-encoded: colour AND height. Win-green against loss-red
+  // measures 1.25:1, so the class must drive a height difference too, or
+  // the line is unreadable in greyscale.
+  const bars = card.querySelectorAll(".hfx-form s");
+  if (!bars.length) throw new Error("no form bars rendered");
+  const classes = new Set([...bars].map((b) => b.className));
+  for (const c of classes) {
+    if (!/^f[WDL]$/.test(c)) throw new Error(`unexpected form bar class "${c}"`);
+  }
+  // every form line is at most five matches, oldest first
+  const lines = [...card.querySelectorAll(".hfx-form")];
+  const tooLong = lines.filter((l) => l.children.length > 5);
+  if (tooLong.length) throw new Error("a form line showed more than five results");
+  return `${rails.length} day rail(s) clean, 38 gameweeks, ${lines.length} form lines, no dots`;
 });
 
 /* ---------------- Report ---------------- */

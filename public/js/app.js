@@ -84,51 +84,101 @@ const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").m
 const PANEL_EXIT_MS = REDUCED_MOTION ? 0 : 110;
 let exitTimer = null;
 
+/* The four doors. The eight panels behind them are untouched - a door is
+   a grouping, and S.ui.tab is still the panel key, so every goTo(),
+   data-goto hand-off and test that names a panel keeps working. */
+const DOORS = [
+  { key: "hub", tabs: ["hub"] },
+  { key: "team", tabs: ["squad", "journal"] },
+  { key: "research", tabs: ["scout", "teams", "fixtures", "analytics"] },
+  { key: "plan", tabs: ["planner"] },
+];
+const DOOR_OF = Object.fromEntries(DOORS.flatMap((d) => d.tabs.map((t) => [t, d.key])));
+
+/* One function owns which door and which page read as selected, derived
+   from S.ui.tab. Previously each click handler set aria-selected itself,
+   which is how a nav and its state drift apart once something other than
+   a click (goTo, a restored tab) can change the page. */
+function syncNav() {
+  const tab = S.ui.tab;
+  const door = DOOR_OF[tab] || "hub";
+  const group = DOORS.find((d) => d.key === door);
+  $$(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.door === door)));
+  // A sub-nav with one entry is noise, so a single-page door shows none.
+  // The buttons still exist in the DOM either way - goTo() finds a page
+  // by its [data-tab], and hiding the row must not make a page
+  // unreachable from the Hub's hand-offs.
+  const multi = (group?.tabs.length || 0) > 1;
+  const row = $("#subtabs");
+  if (row) row.hidden = !multi;
+  $$(".subtab").forEach((b) => {
+    b.hidden = !multi || b.dataset.door !== door;
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  });
+}
+
+function switchTo(nextTab, clicked) {
+  if (!PANELS[nextTab]) return;
+  S.ui.tab = nextTab;
+  syncNav();
+  trackTab(nextTab);
+  // The nav itself scrolls horizontally once it's got more tabs than
+  // fit (mobile, mainly) - clicking Hub right after manually scrolling
+  // to reach Journal left the now-active tab, and its gold pill,
+  // scrolled off-screen with nothing on screen showing what's selected.
+  // behavior must stay "auto" (instant) - a smooth scrollIntoView here
+  // gets cancelled by the window.scrollTo() right below it, so nothing
+  // moves at all.
+  clicked?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "auto" });
+  // Each panel's own scroll-fade / chart-box content was fine, but the
+  // *page* kept whatever scroll depth the previous tab was left at - so
+  // switching to Analytics from three screens down the Hub dropped you
+  // mid-scroll into Analytics with no heading in view. A tab switch
+  // should read as a new section, not a scroll jump cosmetically
+  // disguised as a different page.
+  window.scrollTo(0, 0);
+
+  clearTimeout(exitTimer);
+  exitTimer = null;
+  // Found by what's actually visible in the DOM right now, not by the
+  // previous S.ui.tab value - a second click fired while the first
+  // panel is still mid-fade-out needs to find that same still-visible
+  // panel again, not the (not-yet-shown) one the first click targeted.
+  const prevEl = Object.values(PANELS).map((p) => p.el()).find((el) => !el.hidden);
+  const nextEl = PANELS[nextTab].el();
+  if (!prevEl || prevEl === nextEl) {
+    prevEl?.classList.remove("panel-exit");
+    return;
+  }
+  prevEl.classList.add("panel-exit");
+  exitTimer = setTimeout(() => {
+    prevEl.hidden = true;
+    prevEl.classList.remove("panel-exit");
+    exitTimer = null;
+    renderActive();
+    playPanelEnter(nextEl);
+  }, PANEL_EXIT_MS);
+}
+
 function wireTabs() {
+  // A door opens on the page you were last on inside it, so coming back
+  // to Research returns you to Analytics rather than resetting to Player
+  // Finder every time.
+  const lastIn = {};
   $$(".tab").forEach((t) => {
     t.onclick = () => {
-      const nextTab = t.dataset.tab;
-      S.ui.tab = nextTab;
-      $$(".tab").forEach((x) => x.setAttribute("aria-selected", String(x === t)));
-      trackTab(nextTab);
-      // The nav itself scrolls horizontally once it's got more tabs than
-      // fit (mobile, mainly) - clicking Hub right after manually scrolling
-      // to reach Journal left the now-active tab, and its gold pill,
-      // scrolled off-screen with nothing on screen showing what's selected.
-      // behavior must stay "auto" (instant) - a smooth scrollIntoView here
-      // gets cancelled by the window.scrollTo() right below it, so nothing
-      // moves at all.
-      t.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "auto" });
-      // Each panel's own scroll-fade / chart-box content was fine, but the
-      // *page* kept whatever scroll depth the previous tab was left at - so
-      // switching to Analytics from three screens down the Hub dropped you
-      // mid-scroll into Analytics with no heading in view. A tab switch
-      // should read as a new section, not a scroll jump cosmetically
-      // disguised as a different page.
-      window.scrollTo(0, 0);
-
-      clearTimeout(exitTimer);
-      exitTimer = null;
-      // Found by what's actually visible in the DOM right now, not by the
-      // previous S.ui.tab value - a second click fired while the first
-      // panel is still mid-fade-out needs to find that same still-visible
-      // panel again, not the (not-yet-shown) one the first click targeted.
-      const prevEl = Object.values(PANELS).map((p) => p.el()).find((el) => !el.hidden);
-      const nextEl = PANELS[nextTab].el();
-      if (!prevEl || prevEl === nextEl) {
-        prevEl?.classList.remove("panel-exit");
-        return;
-      }
-      prevEl.classList.add("panel-exit");
-      exitTimer = setTimeout(() => {
-        prevEl.hidden = true;
-        prevEl.classList.remove("panel-exit");
-        exitTimer = null;
-        renderActive();
-        playPanelEnter(nextEl);
-      }, PANEL_EXIT_MS);
+      const group = DOORS.find((d) => d.key === t.dataset.door);
+      if (!group) return;
+      switchTo(lastIn[group.key] || group.tabs[0], t);
     };
   });
+  $$(".subtab").forEach((t) => {
+    t.onclick = () => {
+      lastIn[t.dataset.door] = t.dataset.tab;
+      switchTo(t.dataset.tab, t);
+    };
+  });
+  syncNav();
 }
 
 async function boot() {

@@ -91,15 +91,27 @@
   </div>
 </header>
 
+<!-- Four doors, not eight tabs. Past about five items a horizontal nav
+     stops being navigation and becomes a list you re-read every time.
+     The eight panels are unchanged behind it: a door just names a group,
+     and the sub-nav below picks within it. Every panel still has its own
+     [data-tab] button here, so goTo() and the Hub's hand-offs keep
+     working untouched - the nav is presentation over the same S.ui.tab. -->
 <nav class="tabs" role="tablist" aria-label="Sections">
-  <button class="tab" role="tab" aria-selected="true"  data-tab="hub">Hub</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="squad">My Team</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="scout">Player Finder</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="fixtures">Fixture Ticker</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="teams">Teams</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="planner">Planner</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="analytics">Analytics</button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="journal">Journal</button>
+  <button class="tab" role="tab" aria-selected="true"  data-door="hub">Hub</button>
+  <button class="tab" role="tab" aria-selected="false" data-door="team">My Team</button>
+  <button class="tab" role="tab" aria-selected="false" data-door="research">Research</button>
+  <button class="tab" role="tab" aria-selected="false" data-door="plan">Plan</button>
+</nav>
+<nav class="subtabs" id="subtabs" role="tablist" aria-label="Pages in this section" hidden>
+  <button class="subtab" role="tab" aria-selected="true"  data-door="hub"      data-tab="hub"       hidden>Hub</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="team"     data-tab="squad">Squad</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="team"     data-tab="journal">Journal</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="scout">Player Finder</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="teams">Teams</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="fixtures">Fixture Ticker</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="research" data-tab="analytics">Analytics</button>
+  <button class="subtab" role="tab" aria-selected="false" data-door="plan"     data-tab="planner"   hidden>Planner</button>
 </nav>
 
 <main class="wrap">

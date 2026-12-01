@@ -1,5 +1,5 @@
-import { S, n, f1, f2, signed, teamResults, teamSeasonXG, saveTheme } from "../store.js";
-import { $$, esc, statCard, availabilityFlag, teamCrest, metricFlash } from "../ui.js";
+import { S, n, f1, f2, signed, teamResults, teamForm, teamSeasonXG, saveTheme } from "../store.js";
+import { $, $$, esc, statCard, availabilityFlag, teamCrest, metricFlash } from "../ui.js";
 import { projectPlayer } from "../projection.js";
 import { lineChart } from "../charts.js";
 import { aggregate } from "./teams.js";
@@ -21,7 +21,12 @@ function gw() {
 // flashing its own defaults first.
 export function goTo(tab, state = null) {
   if (state) Object.assign(S.ui, state);
-  $$(".tab").forEach((t) => t.dataset.tab === tab && t.click());
+  // Targets [data-tab] rather than .tab: since the nav became four doors,
+  // the top-level buttons name a door and only the sub-nav names a page.
+  // The sub-nav button for a page in another door is hidden, but clicking
+  // it still fires its handler, which switches the door too - so a
+  // hand-off from the Hub reaches any page regardless of where it lives.
+  document.querySelector(`[data-tab="${tab}"]`)?.click();
 }
 
 /** A Hub link that carries context: `data-goto` plus the UI state the
@@ -78,6 +83,21 @@ export function renderHub(root) {
       goTo(el.dataset.goto, raw ? JSON.parse(raw) : null);
     };
   });
+  // Stepping a gameweek re-renders the Hub rather than just this card:
+  // renderHub() is cheap and rebuilding one widget in place would leave
+  // the card's own listeners dangling.
+  const stepTo = (next) => {
+    S.ui.hubFxGw = Math.min(38, Math.max(1, next));
+    renderHub(root);
+  };
+  $$("[data-hubfx]", root).forEach((el) => {
+    el.onclick = () => stepTo((S.ui.hubFxGw || gw()) + Number(el.dataset.hubfx));
+  });
+  const jump = $("[data-hubfx-jump]", root);
+  if (jump) jump.onchange = () => stepTo(Number(jump.value));
+  const back = $("[data-hubfx-live]", root);
+  if (back) back.onclick = () => stepTo(gw());
+
   $$("[data-theme-pick]", root).forEach((el) => {
     el.onclick = () => { saveTheme(el.dataset.themePick); renderHub(root); };
   });
@@ -172,9 +192,36 @@ function leagueTableWidget() {
   </div>`;
 }
 
-/* ---------------- Fixtures for the gameweek ---------------- */
+/* ---------------- Fixtures for the gameweek ----------------
+   Rebuilt from the old eight-tab-era widget, which spent 58% of every row
+   on empty space: home hugged the left of a 1fr column, away the right of
+   another, and the "v" floated between them with 143px of nothing either
+   side. Now the pairing is one tight unit and the day is a left rail, so
+   the row is read as "SAT / 15:00 / MUN v EVE" rather than scanned across.
+
+   Three things it gained:
+   - a stepper across all 38 gameweeks, reusing the Planner's .gw-nav
+   - scores instead of difficulty once a gameweek has been played, because
+     a difficulty rating is meaningless after the fact
+   - a form line per team, replacing the old difficulty dot */
+
+const TOTAL_GWS = 38;
+
+/** Five bars, oldest to newest. Colour says the result; HEIGHT says it
+ *  again, because win-green against loss-red measures 1.25:1 - all but
+ *  identical in greyscale and to a red-green colour blind reader, which
+ *  is roughly one man in twelve. The skyline carries it either way. */
+function formLine(results) {
+  if (!results.length) return `<i class="hfx-form hfx-form-none" title="No matches played yet"></i>`;
+  const label = results.join("") + " (oldest first)";
+  return `<i class="hfx-form" title="Form: ${esc(label)}">${results
+    .map((r) => `<s class="f${r}"></s>`)
+    .join("")}</i>`;
+}
+
 function fixturesWidget() {
-  const g = gw();
+  const live = gw();
+  const g = S.ui.hubFxGw || live;
   const rows = S.fixtures
     .filter((f) => f.event === g)
     .sort((a, b) => new Date(a.kickoff_time) - new Date(b.kickoff_time));
@@ -185,7 +232,6 @@ function fixturesWidget() {
   const dayOf = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }).toUpperCase() : "TBC");
   const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "TBC");
 
-  // Grouped by day so the kickoff date isn't repeated on every row.
   const days = new Map();
   for (const f of rows) {
     const key = dayOf(f.kickoff_time);
@@ -193,42 +239,55 @@ function fixturesWidget() {
     days.get(key).push(f);
   }
 
-  const team = (id, difficulty) => {
-    const d = difficulty || 3;
-    // Size rides along with colour so difficulty still reads without
-    // relying on hue - a bigger dot is a harder fixture regardless of
-    // colour vision.
-    return `<span class="hub-fx-team">
-    ${teamCrest(id, 22)}
-    <i class="fdr-dot d${d}" style="background:var(--fdr-${d})" title="Official difficulty: ${d}/5"></i>${esc(S.teams[id]?.short || "?")}
-  </span>`;
+  // Side of a pairing. Mirrored for the away team so the two form lines
+  // sit either side of the result and can be compared in one glance.
+  const side = (id, flip) => {
+    const short = esc(S.teams[id]?.short || "?");
+    const fm = formLine(teamForm(id, { before: g }));
+    const name = `<b>${short}</b>`;
+    return `<span class="hfx-side">${flip ? `${fm}${name}${teamCrest(id, 18)}` : `${teamCrest(id, 18)}${name}${fm}`}</span>`;
   };
 
+  const match = (f) => {
+    const played = f.finished && f.team_h_score != null;
+    const middle = played
+      ? `<i class="hfx-score">${f.team_h_score}&ndash;${f.team_a_score}</i>`
+      : `<i class="hfx-v">v</i>`;
+    return `<span class="hfx-match">${side(f.team_h, false)}${middle}${side(f.team_a, true)}</span>`;
+  };
+
+  const nav = `<div class="gw-nav">
+    <button class="gw-nav-btn" data-hubfx="-1" ${g <= 1 ? "disabled" : ""} aria-label="Previous gameweek">&#9664;</button>
+    <select class="gw-nav-label mono hfx-select" data-hubfx-jump aria-label="Jump to a gameweek">
+      ${Array.from({ length: TOTAL_GWS }, (_, i) => `<option value="${i + 1}" ${i + 1 === g ? "selected" : ""}>GW${i + 1}</option>`).join("")}
+    </select>
+    <button class="gw-nav-btn" data-hubfx="1" ${g >= TOTAL_GWS ? "disabled" : ""} aria-label="Next gameweek">&#9654;</button>
+    ${g === live ? "" : `<button class="hfx-back" data-hubfx-live aria-label="Back to the live gameweek">GW${live} &#8635;</button>`}
+  </div>`;
+
   return `<div class="chart-box hub-w">
-    <h3>Fixtures — GW${g}</h3>
+    <div class="hfx-head"><h3>Fixtures</h3>${nav}</div>
     ${
       rows.length
-        ? [...days.entries()]
-            .map(
-              ([day, list]) => `<div class="hub-fx-day">
-          <div class="hub-fx-day-h">${esc(day)}</div>
-          ${list
-            .map(
-              (f) => `<div class="hub-fx-row">
-            <span class="hub-fx-time">${timeOf(f.kickoff_time)}</span>
-            ${team(f.team_h, f.team_h_difficulty)}
-            <span class="hub-fx-vs">v</span>
-            ${team(f.team_a, f.team_a_difficulty)}
-          </div>`
-            )
-            .join("")}
-        </div>`
-            )
-            .join("")
+        ? `<div class="hfx-wrap">${[...days.entries()]
+            .map(([day, list]) => {
+              // "Mon, 1 Mar" -> weekday on top, date beneath. The comma has
+              // to be stripped: toLocaleDateString puts one after the
+              // weekday in most locales and splitting on spaces keeps it.
+              const parts = day.split(" ");
+              const weekday = (parts[0] || day).replace(/,$/, "");
+              return `<div class="hfx-day">
+          <div class="hfx-rail"><b>${esc(weekday)}</b><span>${esc(parts.slice(1).join(" "))}</span></div>
+          <div class="hfx-list">${list
+            .map((f) => `<div class="hfx-row"><span class="hfx-time">${timeOf(f.kickoff_time)}</span>${match(f)}</div>`)
+            .join("")}</div>
+        </div>`;
+            })
+            .join("")}</div>`
         : `<p class="hint">Nothing scheduled yet for GW${g}.</p>`
     }
     ${blanking.length ? `<p class="hint" style="margin-top:10px">Blank this week: ${blanking.map((t) => esc(t.short)).join(", ")}</p>` : ""}
-    <button class="hub-goto" data-goto="fixtures" style="margin-top:8px">See the full run →</button>
+    <button class="hub-goto" data-goto="fixtures" style="margin-top:8px">See the full run &rarr;</button>
   </div>`;
 }
 

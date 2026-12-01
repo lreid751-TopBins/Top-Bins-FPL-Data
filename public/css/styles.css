@@ -244,6 +244,23 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
 }
 .seg button[aria-pressed="true"] { background: var(--raise); color: var(--gold); }
 
+/* Sub-nav: the pages inside a door. Deliberately quieter than .tabs -
+   an underline rather than a filled pill - so the hierarchy reads at a
+   glance instead of two rows competing to look primary. */
+.subtabs {
+  max-width: 1240px; margin: 0 auto; padding: 6px 16px 0;
+  display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
+}
+.subtabs::-webkit-scrollbar { display: none; }
+.subtab {
+  background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--muted); padding: 7px 11px; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; cursor: pointer; font-family: inherit;
+}
+.subtab:hover { color: var(--chalk); }
+.subtab[aria-selected="true"] { color: var(--gold); border-bottom-color: var(--gold); }
+.subtab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; border-radius: 4px; }
+
 /* ---------------- Tabs ---------------- */
 .tabs {
   max-width: 1240px; margin: 0 auto; padding: 0 16px;
@@ -853,9 +870,16 @@ tbody tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 
 .chart-box h3 {
   /* Sized and spaced to read as a label, not a headline - the widget's own
-     numbers should be the loudest thing in the box, not its title. */
-  font-family: "Anton", sans-serif; font-size: 13.5px; text-transform: uppercase;
-  letter-spacing: 0.08em; color: var(--chalk); margin-bottom: 3px;
+     numbers should be the loudest thing in the box, not its title.
+
+     Archivo, not Anton. Anton is a heavy condensed display face built for
+     size: at 13.5px uppercase its counters close up and the word reads as
+     a grey band rather than text. Display faces earn their keep above
+     about 20px; below that the body face is more legible at the same
+     weight. Anton still carries the page titles, where it works. */
+  font-family: "Archivo", sans-serif; font-size: 12.5px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.07em;
+  color: var(--chalk); margin-bottom: 3px;
 }
 .chart-box .cap { font-size: 11px; color: var(--muted); margin-bottom: 12px; }
 /* A box whose heading carries its own control - the control sits with the
@@ -1155,32 +1179,67 @@ tbody tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
    visitor actually needs to act on. */
 .hub-cta-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 
-.fdr-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-/* Same idea as .fxi: size rises with difficulty so the dot doesn't rely on
-   colour alone. Higher specificity than the base rule above, so this always
-   wins regardless of source order. */
-.fdr-dot.d1 { width: 5px; height: 5px; }
-.fdr-dot.d2 { width: 6px; height: 6px; }
-.fdr-dot.d3 { width: 7px; height: 7px; }
-.fdr-dot.d4 { width: 8.5px; height: 8.5px; }
-.fdr-dot.d5 { width: 10px; height: 10px; }
+/* .fdr-dot removed - the Hub fixtures widget was its only caller, and
+   its form line replaced it. */
 .team-crest { display: block; object-fit: contain; flex: none; }
 .hub-team-cell { display: inline-flex; align-items: center; gap: 6px; }
 
-.hub-fx-day-h {
-  font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted);
-  margin: 14px 0 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line-soft);
+/* ---------------- Hub fixtures ----------------
+   Day as a left rail, the pairing as one tight unit. The old version used
+   `48px 1fr auto 1fr`, which pinned home to the left of its column and
+   away to the right of another and left 143px of nothing either side of
+   the "v" - 58% of the row. */
+.hfx-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; margin-bottom: 10px; flex-wrap: wrap;
 }
-.hub-fx-day:first-child .hub-fx-day-h { margin-top: 0; }
-.hub-fx-row {
-  display: grid; grid-template-columns: 48px 1fr auto 1fr; align-items: center; gap: 8px;
-  font-size: 12.5px; padding: 7px 0; border-bottom: 1px solid var(--line-soft);
+.hfx-head h3 { margin: 0; }
+.hfx-select {
+  background: var(--raise); border: 1px solid var(--line); color: var(--chalk);
+  border-radius: 6px; padding: 3px 5px; font-size: 12px; min-width: 62px;
 }
-.hub-fx-day:last-child .hub-fx-row:last-child { border-bottom: none; }
-.hub-fx-time { font-family: "JetBrains Mono", monospace; font-size: 10px; color: var(--muted); }
-.hub-fx-team { display: flex; align-items: center; gap: 7px; font-weight: 600; }
-.hub-fx-team:last-child { justify-content: flex-end; }
-.hub-fx-vs { font-size: 9.5px; color: var(--muted-2); text-align: center; }
+.hfx-back {
+  background: transparent; border: 1px solid var(--gold-deep); color: var(--gold);
+  border-radius: 7px; height: 26px; padding: 0 8px; font-size: 10.5px;
+  font-weight: 600; margin-left: 2px;
+}
+.hfx-wrap { display: flex; flex-direction: column; gap: 9px; }
+.hfx-day { display: grid; grid-template-columns: 44px 1fr; gap: 11px; }
+.hfx-rail { border-right: 1px solid var(--line); padding: 3px 8px 3px 0; text-align: right; }
+.hfx-rail b { display: block; font-size: 9.5px; letter-spacing: 0.11em; color: var(--gold); font-weight: 700; }
+.hfx-rail span { display: block; font-size: 9px; color: var(--muted-2); margin-top: 1px; }
+
+/* Packed left at a fixed basis, NOT auto-fit 1fr tracks. 1fr stretches,
+   so a Sunday with three games spreads them across however many columns
+   Saturday needed and the gap comes straight back - a Premier League
+   weekend is lumpy (5/3/2) and no column count suits all three. Packing
+   left means a short day just ends early, which reads as a margin.
+   198px basis: a 32px time plus the pairing plus the gap. */
+.hfx-list { display: flex; flex-direction: row; flex-wrap: wrap; gap: 0 22px; }
+.hfx-row {
+  display: flex; align-items: center; gap: 11px; padding: 4px 0;
+  flex: 0 0 auto; min-width: 198px; border-bottom: 1px solid var(--line-soft);
+}
+.hfx-time { font-family: "JetBrains Mono", monospace; font-size: 9.5px; color: var(--muted); width: 32px; flex: none; }
+.hfx-match { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.hfx-side { display: flex; align-items: center; gap: 6px; }
+.hfx-side b { font-weight: 600; color: var(--chalk); }
+.hfx-v { font-size: 9px; color: var(--muted-2); font-style: italic; }
+.hfx-score {
+  font-family: "JetBrains Mono", monospace; font-size: 11.5px;
+  color: var(--chalk); font-weight: 600; font-style: normal;
+}
+
+/* Form: five bars, oldest to newest. Height repeats what colour says,
+   because win-green against loss-red measures 1.25:1 - near-identical in
+   greyscale and to a red-green colour blind reader. Read it as a skyline
+   and the colour is confirmation, not the only channel. */
+.hfx-form { display: inline-flex; gap: 1.5px; align-items: flex-end; height: 11px; }
+.hfx-form s { width: 3px; border-radius: 1px; text-decoration: none; display: block; }
+.hfx-form s.fW { height: 11px; background: var(--pos); }
+.hfx-form s.fD { height: 7px; background: var(--muted); }
+.hfx-form s.fL { height: 4px; background: var(--neg); }
+.hfx-form-none { width: 18px; border-bottom: 1px dotted var(--line); height: 11px; }
 
 .hub-list { display: flex; flex-direction: column; gap: 2px; }
 .hub-row {
