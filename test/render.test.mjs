@@ -149,6 +149,7 @@ const { J, loadJournal, scoreDecision, patterns, calibration } = await import(".
 const { renderPlanner } = await import("../public/js/views/planner.js");
 const { renderAnalytics } = await import("../public/js/views/analytics.js");
 const { windowLabel } = await import("../public/js/filters.js");
+const C = await import("../public/js/components.js");
 const {
   PL, loadSquads, addPlayer, removePlayer, canAdd, budgetLeft, budgetCap, isComplete, countByPosition, squadTotals, saveDraft, newDraft,
   startingPlayers, benchPlayers, isValidLineup, formationLabel, swapLineup, STARTING_XI_SIZE,
@@ -4511,6 +4512,144 @@ check("the team filter reaches the audit table, not just the explorer", () => {
   if (!ids.length) throw new Error("setup: audit table rendered no rows to check");
   if (strays.length) throw new Error(`${strays.length} audit rows came from other clubs`);
   return `${ids.length} audit rows, all from the two picked clubs`;
+});
+
+/* ---------------- Shared primitives ----------------
+   These back roughly ten screens that do not exist yet, so the tests
+   are the only thing holding their contracts until those screens land. */
+check("a form field wires its label, error and hint together", () => {
+  // Done by hand at ten call sites these ids stop agreeing, and a screen
+  // reader announces a field with no name or no error.
+  const host = document.createElement("div");
+  host.innerHTML = C.field({ id: "email", label: "Email", error: "That address looks wrong", hint: "We send one a week", required: true });
+  const input = host.querySelector("input");
+  const label = host.querySelector("label");
+  const err = host.querySelector(".fld-err");
+  const hint = host.querySelector(".fld-hint");
+
+  if (label.getAttribute("for") !== "email") throw new Error("label is not bound to its input");
+  if (input.getAttribute("aria-invalid") !== "true") throw new Error("an errored field must be aria-invalid");
+  const described = (input.getAttribute("aria-describedby") || "").split(/\s+/);
+  if (!described.includes(err.id)) throw new Error("the error is not in aria-describedby");
+  if (!described.includes(hint.id)) throw new Error("the hint is not in aria-describedby");
+  if (err.getAttribute("role") !== "alert") throw new Error("the error should announce itself");
+  if (described.indexOf(err.id) > described.indexOf(hint.id)) {
+    throw new Error("the error should be announced before the hint");
+  }
+  return "label, error and hint all bound, error announced first";
+});
+
+check("a field with no error carries no error plumbing", () => {
+  const host = document.createElement("div");
+  host.innerHTML = C.field({ id: "name", label: "Name", hint: "Shown on your posts" });
+  const input = host.querySelector("input");
+  if (input.hasAttribute("aria-invalid")) throw new Error("a clean field must not be aria-invalid");
+  if (host.querySelector(".fld-err")) throw new Error("a clean field rendered an error node");
+  if (!(input.getAttribute("aria-describedby") || "").includes("name-hint")) throw new Error("hint not described");
+  return "clean field has a hint and no error state";
+});
+
+check("avatars are deterministic, and initials handle one or many names", () => {
+  if (C.avatarFill("Marina Pattison") !== C.avatarFill("Marina Pattison")) {
+    throw new Error("the same name produced two different colours");
+  }
+  if (C.initialsOf("Marina Pattison") !== "MP") throw new Error("two names should give two initials");
+  if (C.initialsOf("Haaland") !== "HA") throw new Error("one name should give its first two letters");
+  if (C.initialsOf("   ") !== "?") throw new Error("a blank name needs a fallback");
+  // Six fixed fills, not a generated hue: a hash across the whole wheel
+  // produces unreadable text about as often as readable text.
+  const fills = new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].map(C.avatarFill));
+  if (fills.size > 6) throw new Error(`expected at most 6 fixed fills, saw ${fills.size}`);
+  const host = document.createElement("div");
+  host.innerHTML = C.avatar("Marina Pattison");
+  if (!host.querySelector(".sr-only")) throw new Error("the avatar needs its full name for screen readers");
+  return `deterministic, ${fills.size} fills, initials and fallback correct`;
+});
+
+check("every toast reuses one live region", () => {
+  // The classic bug: a fresh aria-live node per message is silent,
+  // because readers only announce changes inside a region that already
+  // existed before the text arrived.
+  document.getElementById("toastHost")?.remove();
+  C.toast("Saved");
+  C.toast("Saved again");
+  const hosts = document.querySelectorAll("[aria-live]");
+  const host = document.getElementById("toastHost");
+  if (!host) throw new Error("no toast host created");
+  if (hosts.length !== 1) throw new Error(`expected exactly 1 live region, found ${hosts.length}`);
+  if (host.querySelectorAll(".toast").length !== 2) throw new Error("both toasts should be in the one region");
+  C.toast("Broken", { kind: "error" });
+  if (host.getAttribute("aria-live") !== "assertive") throw new Error("an error toast should interrupt");
+  host.remove();
+  return "one region reused, errors escalate to assertive";
+});
+
+check("a dialog opens, traps a label, and gives focus back on close", () => {
+  const trigger = document.createElement("button");
+  trigger.textContent = "Open";
+  document.body.appendChild(trigger);
+  trigger.focus();
+
+  C.openDialog({ title: "Delete this squad?", body: "<p>This cannot be undone.</p>", actions: [{ label: "Cancel" }, { label: "Delete", variant: "danger" }] });
+  const dlg = document.querySelector("dialog.dlg");
+  if (!dlg) throw new Error("no dialog rendered");
+  const titleId = dlg.getAttribute("aria-labelledby");
+  if (!titleId || !dlg.querySelector(`#${titleId}`)) throw new Error("dialog is not labelled by its own title");
+  if (dlg.querySelectorAll("[data-dlg-action]").length !== 2) throw new Error("both actions should render");
+
+  C.closeDialog();
+  if (document.querySelector("dialog.dlg")) throw new Error("the dialog was not removed on close");
+  if (document.activeElement !== trigger) throw new Error("focus was not returned to the trigger");
+  trigger.remove();
+  return "labelled, both actions present, focus restored to the opener";
+});
+
+check("a second dialog never stacks on the first", () => {
+  C.openDialog({ title: "First", actions: [{ label: "OK" }] });
+  C.openDialog({ title: "Second", actions: [{ label: "OK" }] });
+  const open = document.querySelectorAll("dialog.dlg");
+  const only = open.length === 1 && open[0].textContent.includes("Second");
+  C.closeDialog();
+  if (!only) throw new Error(`expected one dialog showing "Second", found ${open.length}`);
+  return "opening a second dialog replaces the first";
+});
+
+check("setButtonLoading blocks a double submit and restores the label", () => {
+  const b = document.createElement("button");
+  b.textContent = "Save squad";
+  C.setButtonLoading(b, true);
+  if (!b.disabled) throw new Error("a pending button must be disabled, or it submits twice");
+  if (b.getAttribute("aria-busy") !== "true") throw new Error("a pending button must be aria-busy");
+  C.setButtonLoading(b, false);
+  if (b.disabled) throw new Error("the button stayed disabled");
+  if (b.textContent !== "Save squad") throw new Error(`label not restored, got "${b.textContent}"`);
+  return "disabled and aria-busy while pending, label restored after";
+});
+
+/* confirmDialog resolves a promise, so its result is awaited HERE rather
+   than inside check() - check() is synchronous, and an async callback
+   would swallow every throw and report a pass. */
+const confirmYes = C.confirmDialog({ title: "Delete this squad?", confirmLabel: "Delete", danger: true });
+const dangerBtn = document.querySelector('dialog.dlg [data-dlg-action="1"]');
+const dangerStyled = dangerBtn && dangerBtn.classList.contains("danger");
+dangerBtn.click();
+const confirmedValue = await confirmYes;
+
+const confirmNo = C.confirmDialog({ title: "Delete this squad?" });
+document.querySelector('dialog.dlg [data-dlg-action="0"]').click();
+const cancelledValue = await confirmNo;
+
+const confirmDismissed = C.confirmDialog({ title: "Delete this squad?" });
+C.closeDialog();
+const dismissedValue = await confirmDismissed;
+
+check("confirmDialog answers true only when confirmed", () => {
+  if (confirmedValue !== true) throw new Error(`confirming resolved ${confirmedValue}, expected true`);
+  if (cancelledValue !== false) throw new Error(`cancelling resolved ${cancelledValue}, expected false`);
+  // Dismissing is not consenting - the destructive path must default to no.
+  if (dismissedValue !== false) throw new Error(`dismissing resolved ${dismissedValue}, expected false`);
+  if (!dangerStyled) throw new Error("a destructive confirm should carry the danger variant");
+  return "true on confirm, false on cancel and on dismiss, danger variant applied";
 });
 
 /* ---------------- Report ---------------- */

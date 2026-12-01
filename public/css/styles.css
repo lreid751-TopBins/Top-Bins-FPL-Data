@@ -402,6 +402,95 @@ input[type="range"] { accent-color: var(--gold); padding: 0; }
 .ml-key { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
 .ml-key i { width: 10px; height: 2.5px; border-radius: 2px; flex: none; }
 
+/* ---------------- Shared primitives (components.js) ----------------
+   Dialogs, toasts, avatars, pending states and form fields. Every rule
+   here reads the theme variables rather than naming a colour, so a
+   primitive inside a .paper card picks up the matchday-programme
+   surface and the same primitive on dark chrome picks that up - no
+   component needs a light variant of its own. */
+
+/* Form field: label, control, error, hint as one stack. */
+.fld { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; }
+.fld-label { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.fld-req { color: var(--neg); }
+.fld-input {
+  width: 100%; color: var(--chalk); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px;
+  font-size: 13.5px; font-family: inherit;
+}
+.fld-input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; border-color: var(--gold-deep); }
+/* The error state is carried by colour AND an icon-free text line, never
+   colour alone - a red border is invisible to a good share of readers. */
+.fld.has-error .fld-input { border-color: var(--neg); }
+.fld-err { margin: 0; font-size: 11.5px; color: var(--neg); }
+.fld-hint { margin: 0; font-size: 11.5px; color: var(--muted-2); }
+
+/* Button variants the app never had. */
+.btn.danger { background: var(--neg); border-color: var(--neg); color: var(--ink); font-weight: 700; }
+.btn.danger:hover { filter: brightness(1.08); }
+.btn.is-loading { position: relative; opacity: 0.8; cursor: progress; }
+.btn[disabled] { cursor: not-allowed; }
+
+/* Avatar: initials on a deterministic fill. The ring is load-bearing -
+   a dark fill measures about 1.8:1 against the dark panel, so without it
+   the circle's edge disappears on that surface. */
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: #fdfaf2; font-weight: 700;
+  font-family: "Archivo", sans-serif; flex: none;
+  border: 1px solid var(--line); line-height: 1; user-select: none;
+}
+
+/* Skeleton: the shape of what is coming, so the layout does not jump. */
+.skel { display: flex; flex-direction: column; gap: 8px; }
+.skel-line { height: 11px; border-radius: 6px; background: var(--line-soft); display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .skel-line { animation: skel-pulse 1.4s ease-in-out infinite; }
+  @keyframes skel-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+}
+
+/* Toast: one reused live region, bottom-centre, above the drawer. */
+.toast-host {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px;
+  z-index: 60; display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none; width: min(420px, calc(100vw - 32px));
+}
+.toast {
+  pointer-events: auto; background: var(--raise); color: var(--chalk);
+  border: 1px solid var(--line); border-left: 3px solid var(--gold);
+  border-radius: 9px; padding: 10px 13px; font-size: 13px;
+  box-shadow: var(--shadow);
+}
+.toast-good { border-left-color: var(--pos); }
+.toast-error { border-left-color: var(--neg); }
+.toast.out { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: toast-in 0.16s ease; }
+  .toast.out { transition: opacity 0.16s ease; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
+}
+
+/* Dialog: native <dialog>, so the focus trap and the inert backdrop are
+   the browser's job rather than ours. */
+.dlg {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2);
+  color: var(--chalk); padding: 0; max-width: min(460px, calc(100vw - 32px));
+  box-shadow: var(--shadow);
+}
+.dlg::backdrop { background: rgba(0, 0, 0, 0.55); }
+.dlg-inner { padding: 18px; margin: 0; }
+.dlg-title {
+  font-family: "Archivo", sans-serif; font-size: 16px; font-weight: 700;
+  color: var(--chalk); margin: 0 0 8px;
+}
+.dlg-body { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+.dlg-body p { margin: 0 0 8px; }
+.dlg-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .dlg-actions { flex-direction: column-reverse; }
+  .dlg-actions .btn { width: 100%; }
+}
+
 /* ---------------- Stat cards ---------------- */
 .cards {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
