@@ -992,13 +992,72 @@ tbody tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
    quiet surface - data sitting on a surface instead of floating on the
    page is most of the difference between a chart that looks finished and
    one that doesn't. */
-.cf { width: 100%; }
+/* ---------------- The plot plate ----------------
+   Every chart goes through plotFrame(), and .cf is the wrapper it
+   already puts around the svg, the legend AND the footer. That is
+   exactly the extent the plate needs, so this is one rule rather than a
+   change at twenty call sites.
+
+   The extent is the whole point. An earlier version put the plate under
+   the plot only and left the legend on the dark card, which splits one
+   chart across two grounds - and no single colour survives that. The
+   blue series measures 7.96:1 on dark and 2.1:1 on paper; its paper
+   value measures 5.75:1 on paper and 2.9:1 on dark. A key whose dot is
+   a different colour from its own line is not a key. Marks and the
+   words that name them share a ground, or the chart is broken.
+
+   Double rule, square corners: a printed plate in a matchday
+   programme. */
+.cf {
+  width: 100%;
+
+  /* The full paper token set. Anything rendered inside a chart resolves
+     against these, so a colour used for a mark, a label or a legend dot
+     is correct by construction rather than by remembering to check. */
+  --panel: #f4f0e6;
+  --panel-2: #fbf8f1;
+  --raise: #ffffff;
+  --line: #ded5c2;
+  --line-soft: #e7e0d0;
+  --chalk: #231d14;
+  --muted: #6b6150;
+  /* 3.48:1 before, which is under the 4.5 small text needs and is what
+     made chart captions hard to read on the pale ground. */
+  --muted-2: #736a58;
+  --gold: #8a6d10;
+  --gold-2: #a4871f;
+  --gold-deep: #6b530a;
+  --gold-rgb: 138, 109, 16;
+  --ink: #fdfaf2;
+  --pos: #2f7a4f;
+  --neg: #b4412e;
+  /* These six had no paper value at all, which is the bug: --cool was
+     rendering a series line and its legend dot at 2.1:1 inside the
+     Analytics head-to-head, and --fdr-1 at 1.85:1. The ramp below keeps
+     its easy-to-hard ordering and clears 3:1 for a mark throughout. */
+  --cool: #256a7e;
+  --fdr-1: #2f9a62;
+  --fdr-2: #1f7a50;
+  --fdr-3: #5c6b60;
+  --fdr-4: #a84e2e;
+  --fdr-5: #7d2824;
+
+  background: var(--panel);
+  border: 1px solid var(--line);
+  /* The double rule: a band of the plate's own ground, then a hairline. */
+  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px var(--line);
+  padding: 13px 15px;
+  margin-top: 8px;
+  color: var(--chalk);
+}
 .cf svg { width: 100%; height: auto; display: block; overflow: visible; }
+/* The canvas stays a shade lighter than the plate it sits on, so the
+   plot area is still a defined object rather than the whole plate. */
 .cf-canvas { fill: var(--panel-2); stroke: var(--line-soft); stroke-width: 1; }
 .cf-empty {
   display: flex; align-items: center; justify-content: center;
-  min-height: 120px; background: var(--panel-2);
-  border: 1px solid var(--line-soft); border-radius: 8px; padding: 16px;
+  min-height: 120px; background: var(--panel);
+  border: none; border-radius: 0; padding: 16px;
 }
 .cf-empty .hint { margin: 0; text-align: center; max-width: 42ch; }
 .cf-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }

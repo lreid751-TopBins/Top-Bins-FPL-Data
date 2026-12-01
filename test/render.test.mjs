@@ -4811,6 +4811,63 @@ check("nothing still points the app at the site root", () => {
   return `${files.length} files checked, none stale`;
 });
 
+check("every colour token has a value on the plot plate", () => {
+  // The bug this prevents: .chart-box.paper carefully overrode 15 tokens
+  // and missed --cool, which analytics.js uses for a series line and its
+  // legend dot. On the pale ground it rendered at 2.1:1. --fdr-1 was
+  // 1.85:1. Nothing failed, nothing threw - it was just unreadable.
+  const css = fs.readFileSync(path.join(root, "public/css/styles.css"), "utf8");
+  const rootBlock = (css.match(/:root\s*\{([\s\S]*?)\n\}/) || [])[1] || "";
+  const plate = (css.match(/\n\.cf\s*\{([\s\S]*?)\n\}/) || [])[1] || "";
+  if (!plate) throw new Error("no .cf plate rule found");
+
+  const names = (block) => new Set((block.match(/(--[\w-]+)\s*:/g) || []).map((m) => m.replace(/\s*:$/, "")));
+  const rootTokens = names(rootBlock);
+  const plateTokens = names(plate);
+
+  // Only colour tokens matter here: a radius or a font stack is ground
+  // independent, a colour is not.
+  // --r and --font-serif are not colours. --pitch and --stand are, but
+  // they paint the squad pitch and the stand behind it, which no chart
+  // ever draws on - verified: neither appears in charts.js. --shadow is
+  // a dark-theme drop shadow that the plate does not use.
+  const NON_COLOUR = new Set(["--r", "--font-serif", "--shadow", "--pitch", "--stand"]);
+  const chartsSrc = fs.readFileSync(path.join(root, "public/js/charts.js"), "utf8");
+  for (const t of ["--pitch", "--stand"]) {
+    if (chartsSrc.includes(`var(${t})`)) {
+      throw new Error(`${t} is now used in a chart, so it needs a plate value`);
+    }
+  }
+  const colourish = [...rootTokens].filter((t) => !NON_COLOUR.has(t));
+  const missing = colourish.filter((t) => !plateTokens.has(t));
+  if (missing.length) {
+    throw new Error(`these resolve to their dark-theme value on the pale plate: ${missing.join(", ")}`);
+  }
+  return `${colourish.length} colour tokens, all given a plate value`;
+});
+
+check("the plot plate carries the whole chart, legend included", () => {
+  const css = fs.readFileSync(path.join(root, "public/css/styles.css"), "utf8");
+  // plotFrame wraps svg + legend + footer in .cf. If the legend ever
+  // moves outside that wrapper, one chart spans two grounds and its key
+  // stops matching its own marks - no colour clears 3:1 on both.
+  const charts = fs.readFileSync(path.join(root, "public/js/charts.js"), "utf8");
+  // Anchored on ${wrapClass}, which is unique to plotFrame - emptyFrame
+  // also returns a .cf div and comes first in the file.
+  const frame = (charts.match(/return `<div class="cf \$\{wrapClass\}[\s\S]*?<\/div>`;/) || [])[0] || "";
+  if (!frame) throw new Error("could not find plotFrame's wrapper");
+  if (!/legendSvg/.test(frame)) throw new Error("the legend is no longer inside the .cf plate");
+  if (!/footer/.test(frame)) throw new Error("the footer is no longer inside the .cf plate");
+
+  // And the whole-card paper treatment should be gone - the plate
+  // replaced it, and having both means two pale grounds nested.
+  for (const f of ["analytics.js", "scout.js", "teams.js", "hub.js", "squad.js", "journal.js"]) {
+    const v = fs.readFileSync(path.join(root, "public/js/views", f), "utf8");
+    if (/chart-box paper/.test(v)) throw new Error(`${f} still uses the retired whole-card paper treatment`);
+  }
+  return "legend and footer inside the plate, no whole-card paper left";
+});
+
 /* ---------------- Report ---------------- */
 console.log("");
 for (const [state, name, note] of results) {

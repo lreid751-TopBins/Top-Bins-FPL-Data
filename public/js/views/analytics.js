@@ -974,7 +974,7 @@ function percentileSection() {
 
   const posPool = S.players.filter((x) => x.pos === player.pos && x.minutes >= minMinutes());
 
-  return `<div class="chart-box paper">
+  return `<div class="chart-box">
     <h3>What the raw number doesn't tell you</h3>
     <p class="cap">Ranked against every other <b>${esc(player.pos)}</b> with at least ${minMinutes()} minutes this
       season (${posPool.length} players) - the same stats already on Player Finder and the Planner, just placed
@@ -1040,7 +1040,7 @@ function headToHeadSection() {
     { label: b.name, color: "var(--cool)", values: b },
   ];
 
-  return `<div class="chart-box paper">
+  return `<div class="chart-box">
     <h3>Weighing two transfer targets directly</h3>
     <p class="cap">A radar overlay of the underlying profile, not just points and price side by side - where each
       player actually creates their value, and where the real gap is.</p>
