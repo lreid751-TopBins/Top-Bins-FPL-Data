@@ -4734,6 +4734,37 @@ check("the fixtures day rail shows a clean weekday and a score once played", () 
   return `${rails.length} day rail(s) clean, 38 gameweeks, ${lines.length} form lines, no dots`;
 });
 
+check("the thesis line is in the title and every social tag, within budget", () => {
+  // One sentence, in the three places a stranger meets the site: the
+  // Google blue link, the grey text under it, and a shared-link preview.
+  const head = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
+  const pick = (re) => (head.match(re) || [])[1] || "";
+  const title = pick(/<title>([^<]*)<\/title>/);
+  const desc = pick(/<meta name="description" content="([^"]*)"/);
+  const ogT = pick(/<meta property="og:title" content="([^"]*)"/);
+  const ogD = pick(/<meta property="og:description" content="([^"]*)"/);
+  const twT = pick(/<meta name="twitter:title" content="([^"]*)"/);
+  const twD = pick(/<meta name="twitter:description" content="([^"]*)"/);
+
+  if (!title) throw new Error("no <title>");
+  // Google truncates a title around 60 characters and a description
+  // around 160. The old description was 206 and was cut mid-sentence.
+  if (title.length > 60) throw new Error(`title is ${title.length} chars, Google cuts it at ~60`);
+  if (desc.length > 160) throw new Error(`description is ${desc.length} chars, Google cuts it at ~160`);
+  if (!/FPL/i.test(title)) throw new Error("the title must contain FPL - it is the search term");
+
+  // The social tags must say the same thing as the page, or a shared link
+  // previews differently from what Google shows.
+  if (ogT !== title || twT !== title) throw new Error("og:title / twitter:title drifted from <title>");
+  if (ogD !== desc || twD !== desc) throw new Error("og:description / twitter:description drifted from the description");
+
+  // It has to be a claim, not a category label. The old title was
+  // "Top Bins - FPL Data Room", which says what the site is, not what it
+  // is for, and a stranger has no reason to click it.
+  if (!/mistake/i.test(title)) throw new Error("the title lost the thesis claim");
+  return `title ${title.length}/60, description ${desc.length}/160, all six tags agree`;
+});
+
 /* ---------------- Report ---------------- */
 console.log("");
 for (const [state, name, note] of results) {
