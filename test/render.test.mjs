@@ -143,6 +143,7 @@ console.error = (...a) => { errors.push(a.join(" ")); origError(...a); };
 const {
   S, load, runDifficulty, difficultyOf, teamResults, startShareFallback, buildCurrentStrength, f1, buildGameweeks,
   attachForm,
+  applyTeamStrength,
 } = await import("../public/js/store.js");
 const { fixtureStrip } = await import("../public/js/ui.js");
 const { projectPlayer } = await import("../public/js/projection.js");
@@ -357,16 +358,35 @@ check("difficulty bands stay in range", () => {
   return "all three models bounded 1–5";
 });
 
-check("current strength blends recent form and xG into every team, not just static ratings", () => {
-  for (const t of S.teamList) {
-    for (const key of ["currentAttackHome", "currentAttackAway", "currentDefenceHome", "currentDefenceAway"]) {
-      const v = t[key];
-      if (!(v >= 0 && v <= 1)) throw new Error(`${t.short}.${key} = ${v}, expected a 0-1 percentile`);
-    }
-  }
-  const bandValues = new Set(S.teamList.map((t) => difficultyOf({ home: true, opp: t.id }, "attack")));
-  if (bandValues.size < 2) throw new Error("every team produced the same attack difficulty band - blend isn't differentiating teams");
-  return `${S.teamList.length} teams blended, ${bandValues.size} distinct attack bands`;
+check("difficulty differentiates teams, and the two modes disagree", () => {
+  // The old model blended FPL's static ratings with form and xG, and
+  // this checked the blend produced a 0-1 percentile per team. The
+  // ratings now come from match xG solved on the server, so what still
+  // matters is the behaviour, not the internals: difficulty has to tell
+  // teams apart, and the attack and defence questions have to be
+  // capable of different answers.
+  applyTeamStrength({
+    enoughData: true,
+    atk: Object.fromEntries(S.teamList.map((t, i) => [t.id, 0.8 + (i % 7) * 0.06])),
+    // Deliberately NOT the same ordering as attack, so a team that is
+    // good going forward is not automatically good at the back - the
+    // exact thing the old fallback could not express.
+    dfn: Object.fromEntries(S.teamList.map((t, i) => [t.id, 1.25 - (i % 5) * 0.09])),
+    leagueXg: 1.5, homeAdv: 1.26,
+  });
+  const atkBands = new Set(S.teamList.map((t) => difficultyOf({ home: true, opp: t.id, fdr: 3 }, "attack")));
+  const defBands = new Set(S.teamList.map((t) => difficultyOf({ home: true, opp: t.id, fdr: 3 }, "defence")));
+  if (atkBands.size < 2) throw new Error("every team produced the same attack difficulty");
+  if (defBands.size < 2) throw new Error("every team produced the same defence difficulty");
+
+  const disagree = S.teamList.filter(
+    (t) =>
+      difficultyOf({ home: true, opp: t.id, fdr: 3 }, "attack") !==
+      difficultyOf({ home: true, opp: t.id, fdr: 3 }, "defence")
+  ).length;
+  if (!disagree) throw new Error("attack and defence difficulty agreed on every team - they are not separate");
+  applyTeamStrength(null); // leave the suite as we found it
+  return `${atkBands.size} attack bands, ${defBands.size} defence bands, ${disagree}/${S.teamList.length} teams differ`;
 });
 
 check("teamResults totals are internally consistent", () => {
@@ -675,39 +695,49 @@ check("fixture ticker gameweek range picker supports a past range", () => {
   return "GW1-4 rendered cleanly";
 });
 
-check("Attack/Defence ticker modes stay differentiated even when FPL hasn't split attack/defence ratings yet", () => {
-  // Regression: pre-season (and sometimes early-season) the live FPL API
-  // ships strength_attack_home/away and strength_defence_home/away as 0 for
-  // every team while strength_overall_home/away is still populated. Before
-  // the fallback in buildCurrentStrength(), that zeroed every team's
-  // blended attack/defence rating to 0, so every fixture banded to
-  // difficulty 1 and the Attack/Defence toggle looked "broken" - every cell
-  // rendered identically regardless of opponent.
+check("zeroed FPL strength ratings no longer matter at all", () => {
+  // This used to be a regression test for a fallback: FPL ships
+  // strength_attack_* and strength_defence_* as 0 (verified live on
+  // 2026-12-08, all four, all twenty teams), and the old blend collapsed
+  // every fixture to one band. The fallback to strength_overall_* kept
+  // it alive but left three distinct values across twenty teams, and the
+  // SAME value for a team's attack and its defence.
+  //
+  // The model no longer reads those fields, so zeroing them should
+  // change precisely nothing. That is the fix: not a better fallback,
+  // but no longer depending on the field.
+  applyTeamStrength({
+    enoughData: true,
+    atk: Object.fromEntries(S.teamList.map((t, i) => [t.id, 0.8 + (i % 7) * 0.06])),
+    dfn: Object.fromEntries(S.teamList.map((t, i) => [t.id, 1.25 - (i % 5) * 0.09])),
+    leagueXg: 1.5, homeAdv: 1.26,
+  });
+  const before = S.teamList.map((t) => runDifficulty(t.id, 6, "attack", 1).toFixed(3)).join(",");
+
   const saved = S.teamList.map((t) => ({
     id: t.id,
     sah: t.strength_attack_home, saa: t.strength_attack_away,
     sdh: t.strength_defence_home, sda: t.strength_defence_away,
+    soh: t.strength_overall_home, soa: t.strength_overall_away,
   }));
   S.teamList.forEach((t) => {
     t.strength_attack_home = 0; t.strength_attack_away = 0;
     t.strength_defence_home = 0; t.strength_defence_away = 0;
+    t.strength_overall_home = 0; t.strength_overall_away = 0;
   });
-  buildCurrentStrength();
-  const attackAvgs = S.teamList.map((t) => runDifficulty(t.id, 6, "attack", 1));
-  const defenceAvgs = S.teamList.map((t) => runDifficulty(t.id, 6, "defence", 1));
-  const uniqAttack = new Set(attackAvgs.map((v) => v.toFixed(2))).size;
-  const uniqDefence = new Set(defenceAvgs.map((v) => v.toFixed(2))).size;
-
-  saved.forEach((s) => {
-    const t = S.teamList.find((tt) => tt.id === s.id);
-    t.strength_attack_home = s.sah; t.strength_attack_away = s.saa;
-    t.strength_defence_home = s.sdh; t.strength_defence_away = s.sda;
+  const after = S.teamList.map((t) => runDifficulty(t.id, 6, "attack", 1).toFixed(3)).join(",");
+  saved.forEach((v) => {
+    const t = S.teamList.find((tt) => tt.id === v.id);
+    t.strength_attack_home = v.sah; t.strength_attack_away = v.saa;
+    t.strength_defence_home = v.sdh; t.strength_defence_away = v.sda;
+    t.strength_overall_home = v.soh; t.strength_overall_away = v.soa;
   });
-  buildCurrentStrength();
 
-  if (uniqAttack <= 1) throw new Error("attack difficulty collapsed to a single band when split ratings were zeroed");
-  if (uniqDefence <= 1) throw new Error("defence difficulty collapsed to a single band when split ratings were zeroed");
-  return `${uniqAttack} unique attack bands, ${uniqDefence} unique defence bands with split ratings zeroed`;
+  if (before !== after) throw new Error("difficulty still depends on FPL's strength fields");
+  const uniq = new Set(after.split(",")).size;
+  if (uniq <= 1) throw new Error("every team produced the same run difficulty");
+  applyTeamStrength(null); // leave the suite as we found it
+  return `identical with all six strength fields zeroed, ${uniq} distinct run difficulties`;
 });
 
 check("player finder renders", () => {
@@ -5046,6 +5076,108 @@ check("a server that does not understand ranges is refused, not rendered", async
     throw new Error("the pool was derived from a payload that was rejected");
   }
   return "pre-range response refused, pool left on season totals";
+});
+
+/* ---------------- Fixture difficulty ---------------- */
+const strengthMod = await import("../public/js/store.js");
+
+check("the two banders point opposite ways", () => {
+  // This is the bug that cost a round of validation. bandEase is fed the
+  // xG WE would create, so more is easier. bandThreat is fed the
+  // OPPONENT's xG, so more is harder. Using one for both keeps every
+  // number inside 1..5 and looks completely fine - it only shows up on a
+  // real fixture list, where Spurs away at City reads as their easiest
+  // clean sheet of the run.
+  strengthMod.applyTeamStrength({
+    enoughData: true, atk: { 1: 1.3, 2: 0.7 }, dfn: { 1: 1.3, 2: 0.7 },
+    leagueXg: 1.5, homeAdv: 1.25,
+  });
+  const lots = 2.6, few = 0.9;
+  const easeHigh = strengthMod.bandEase(lots);
+  const easeLow = strengthMod.bandEase(few);
+  const threatHigh = strengthMod.bandThreat(lots);
+  const threatLow = strengthMod.bandThreat(few);
+
+  if (!(easeHigh < easeLow)) throw new Error("bandEase: more xG for us must mean an EASIER band");
+  if (!(threatHigh > threatLow)) throw new Error("bandThreat: more xG for them must mean a HARDER band");
+  if (easeHigh + threatHigh !== 6) throw new Error("the two banders are not mirror images");
+  strengthMod.applyTeamStrength(null); // leave the suite as we found it
+  return `ease ${easeHigh}/${easeLow}, threat ${threatHigh}/${threatLow} - opposite, as they must be`;
+});
+
+check("a strong attack makes a clean sheet harder, not easier", () => {
+  // The end-to-end version of the same thing, through difficultyOf and a
+  // real fixture shape. Team 1 is the strong attack, team 2 the weak one.
+  strengthMod.applyTeamStrength({
+    enoughData: true, atk: { 1: 1.35, 2: 0.70 }, dfn: { 1: 1.0, 2: 1.0 },
+    leagueXg: 1.5, homeAdv: 1.25,
+  });
+  const vsStrong = strengthMod.difficultyOf({ opp: 1, home: true, fdr: 3 }, "defence");
+  const vsWeak = strengthMod.difficultyOf({ opp: 2, home: true, fdr: 3 }, "defence");
+  if (!(vsStrong > vsWeak)) {
+    throw new Error(`facing the stronger attack scored ${vsStrong} vs ${vsWeak} - inverted`);
+  }
+  // And the attacking side: a leakier opponent must be EASIER to score on.
+  strengthMod.applyTeamStrength({
+    enoughData: true, atk: { 1: 1.0, 2: 1.0 }, dfn: { 1: 1.35, 2: 0.70 },
+    leagueXg: 1.5, homeAdv: 1.25,
+  });
+  const atLeaky = strengthMod.difficultyOf({ opp: 1, home: true, fdr: 3 }, "attack");
+  const atMean = strengthMod.difficultyOf({ opp: 2, home: true, fdr: 3 }, "attack");
+  if (!(atLeaky < atMean)) {
+    throw new Error(`the leakier defence scored ${atLeaky} vs ${atMean} - inverted`);
+  }
+  strengthMod.applyTeamStrength(null); // leave the suite as we found it
+  return `clean sheet ${vsStrong} vs ${vsWeak}, scoring ${atLeaky} vs ${atMean}`;
+});
+
+check("venue moves the band, but less than opponent quality does", () => {
+  // Opponent quality should dominate. If venue swamps it the number
+  // stops being about who you play, which is what it is for.
+  strengthMod.applyTeamStrength({
+    enoughData: true,
+    atk: Object.fromEntries([...Array(20)].map((_, i) => [i + 1, 1])),
+    dfn: Object.fromEntries([...Array(20)].map((_, i) => [i + 1, 0.75 + i * 0.03])),
+    leagueXg: 1.5, homeAdv: 1.26,
+  });
+  const homeBands = [], awayBands = [];
+  for (let t = 1; t <= 20; t += 1) {
+    homeBands.push(strengthMod.difficultyOf({ opp: t, home: true, fdr: 3 }, "attack"));
+    awayBands.push(strengthMod.difficultyOf({ opp: t, home: false, fdr: 3 }, "attack"));
+  }
+  const spread = Math.max(...homeBands) - Math.min(...homeBands);
+  const venue = awayBands.reduce((a, b, i) => a + (b - homeBands[i]), 0) / 20;
+  if (spread < 2) throw new Error(`opponent quality only moves ${spread} bands - over-compressed`);
+  if (venue > spread) throw new Error(`venue moves ${venue} bands, more than opponent quality's ${spread}`);
+  strengthMod.applyTeamStrength(null); // leave the suite as we found it
+  return `opponent moves ${spread} bands, venue ${venue.toFixed(1)}`;
+});
+
+check("with too little data it falls back to FPL's own rating", () => {
+  // Under four gameweeks the ratings are mostly prior and every band
+  // would collapse to 3. FPL's rating is more useful than a flat table.
+  strengthMod.applyTeamStrength({ enoughData: false });
+  const fx = { opp: 1, home: true, fdr: 4 };
+  if (strengthMod.difficultyOf(fx, "attack") !== 4) throw new Error("did not fall back on attack");
+  if (strengthMod.difficultyOf(fx, "defence") !== 4) throw new Error("did not fall back on defence");
+  if (strengthMod.difficultyOf(fx, "official") !== 4) throw new Error("official mode broken");
+  return "falls back to the shipped rating when the model has nothing to say";
+});
+
+check("an unknown opponent falls back to the fixture's own rating", () => {
+  strengthMod.applyTeamStrength({
+    enoughData: true, atk: { 1: 1.1 }, dfn: { 1: 0.9 }, leagueXg: 1.5, homeAdv: 1.25,
+  });
+  // A placeholder id, or a team that has not played yet. Returning a
+  // flat neutral band would throw away what the fixture already says.
+  for (const mode of ["attack", "defence"]) {
+    const d = strengthMod.difficultyOf({ opp: 999, home: true, fdr: 5 }, mode);
+    if (d !== 5) throw new Error(`${mode} gave ${d} for an unknown team, expected the fixture's own 5`);
+  }
+  const noFdr = strengthMod.difficultyOf({ opp: 999, home: true }, "attack");
+  if (noFdr !== 3) throw new Error("with no fdr either, it should settle on 3");
+  strengthMod.applyTeamStrength(null); // leave the suite as we found it
+  return "unknown opponents use the fixture's rating, or 3 when there is none";
 });
 
 /* ---------------- Report ---------------- */

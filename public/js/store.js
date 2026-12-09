@@ -127,24 +127,8 @@ export const signed = (x) => (x > 0 ? "+" : "") + x;
 export const defconTarget = (pos) => (pos === "DEF" ? 10 : pos === "MID" || pos === "FWD" ? 12 : Infinity);
 
 /** Split a set of values into quintiles and return a value -> 1..5 mapper. */
-function bandify(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  if (!sorted.length) return () => 3;
-  const cut = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-  const b = [cut(0.2), cut(0.4), cut(0.6), cut(0.8)];
-  return (v) => (v <= b[0] ? 1 : v <= b[1] ? 2 : v <= b[2] ? 3 : v <= b[3] ? 4 : 5);
-}
 
 /** Maps a raw value to its percentile rank (0-1, highest value = 1) within `values`. */
-function percentileOf(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  return (v) => {
-    if (sorted.length <= 1) return 0.5;
-    let idx = sorted.findIndex((x) => x >= v);
-    if (idx === -1) idx = sorted.length - 1;
-    return idx / (sorted.length - 1);
-  };
-}
 
 /* =========================================================
    Load + build
@@ -161,7 +145,16 @@ export async function load({ onProgress = () => {} } = {}) {
   applyRateShrinkage();
   applyInvolvementShare();
   buildFixtureIndex(fixtures);
-  buildCurrentStrength();
+
+  // Ratings come from the server, where the live rounds behind them are
+  // already cached. A failure here is not fatal: difficultyOf falls back
+  // to FPL's own rating, which is what it did before this model existed.
+  onProgress("Working out how hard the fixtures are…");
+  try {
+    applyTeamStrength(await api.teamStrength());
+  } catch {
+    applyTeamStrength(null);
+  }
 
   onProgress("Reading the last six gameweeks…");
   try {
@@ -216,7 +209,10 @@ export function buildFromData(boot, fixtures, form) {
   applyRateShrinkage();
   applyInvolvementShare();
   buildFixtureIndex(fixtures);
-  buildCurrentStrength();
+  // Synchronous path (tests, the SEO page generator) - no network, so no
+  // ratings. difficultyOf falls back to FPL's own rating, which keeps
+  // this path working exactly as it did.
+  applyTeamStrength(null);
 
   S.form = form;
   attachForm();
@@ -798,66 +794,103 @@ export function teamSeasonXG(teamId) {
  * data to trust them, fully phased in by 6 games played - so a brand-new
  * season behaves exactly like the old static-only bands did.
  */
-export function buildCurrentStrength() {
-  const ramp = (gp) => Math.min(1, gp / 6);
+/* =========================================================
+   Team strength and fixture difficulty
+   =========================================================
 
-  const teamStats = S.teamList.map((t) => {
-    const recent = teamResults(t.id, { from: Math.max(1, S.currentGw - 5), to: S.currentGw });
-    const season = teamSeasonXG(t.id);
-    return {
-      t,
-      recentGF: recent.gp ? recent.gf / recent.gp : 0,
-      recentGA: recent.gp ? recent.ga / recent.gp : 0,
-      xgFor: season.gp ? season.xg / season.gp : 0,
-      xgAgainst: season.gp ? season.xgc / season.gp : 0,
-      ramp: ramp(recent.gp),
-    };
-  });
+   Rebuilt from match xG. The previous model blended FPL's own strength
+   ratings (50%) with recent goals and season xG, which stopped working
+   when FPL began shipping all four split ratings as 0: the fallback to
+   strength_overall left three distinct values across twenty teams, and
+   the SAME value for a team's attack and its defence. Half the
+   difficulty number was a three-level rating that could not tell those
+   two things apart.
 
-  // Early in a season FPL sometimes ships the split attack/defence ratings
-  // as 0 before it has calibrated them, while the overall home/away rating
-  // is populated from day one - fall back to that so Attack/Defence don't
-  // collapse every team to the same band before the split ratings arrive.
-  const staticVal = (t, split, overall) => n(t[split]) || n(t[overall]);
+   The ratings now come from the server (see buildTeamStrength), solved
+   from who actually played whom, and sit around 1.0:
+     atk  above 1 creates more than the average side
+     dfn  above 1 CONCEDES more than average, so lower is a better defence
+   ========================================================= */
 
-  const pctStaticAtkHome = percentileOf(S.teamList.map((t) => staticVal(t, "strength_attack_home", "strength_overall_home")));
-  const pctStaticAtkAway = percentileOf(S.teamList.map((t) => staticVal(t, "strength_attack_away", "strength_overall_away")));
-  const pctStaticDefHome = percentileOf(S.teamList.map((t) => staticVal(t, "strength_defence_home", "strength_overall_home")));
-  const pctStaticDefAway = percentileOf(S.teamList.map((t) => staticVal(t, "strength_defence_away", "strength_overall_away")));
-  const pctRecentGF = percentileOf(teamStats.map((s) => s.recentGF));
-  const pctRecentGA = percentileOf(teamStats.map((s) => s.recentGA));
-  const pctXgFor = percentileOf(teamStats.map((s) => s.xgFor));
-  const pctXgAgainst = percentileOf(teamStats.map((s) => s.xgAgainst));
+/** Where the band boundaries sit, as a ratio to a venue-neutral fixture.
+ *  Calibrated once from the distribution of a full season's fixtures,
+ *  then frozen - deliberately NOT quantiles recomputed each week, which
+ *  is what forced exactly 20% of fixtures into band 1 every gameweek and
+ *  made the number incomparable from one week to the next. Frozen cuts
+ *  mean a genuinely kind week shows a pile of 1s, which is the point. */
+const BAND_CUTS = [0.82, 0.92, 1.08, 1.23];
 
-  const atkHome = [], atkAway = [], defHome = [], defAway = [];
+export const teamStrength = {
+  loaded: false,
+  enoughData: false,
+  atk: {},
+  dfn: {},
+  leagueXg: 0,
+  homeAdv: 1,
+  neutral: 0,
+};
 
-  teamStats.forEach((s) => {
-    const formW = 0.25 * s.ramp;
-    const xgW = 0.25 * s.ramp;
-    const staticW = 1 - formW - xgW;
+export function applyTeamStrength(payload) {
+  if (!payload || !payload.enoughData) {
+    teamStrength.loaded = true;
+    teamStrength.enoughData = false;
+    return;
+  }
+  teamStrength.loaded = true;
+  teamStrength.enoughData = true;
+  teamStrength.atk = payload.atk || {};
+  teamStrength.dfn = payload.dfn || {};
+  teamStrength.leagueXg = payload.leagueXg || 0;
+  teamStrength.homeAdv = payload.homeAdv || 1;
+  // The midpoint between the home and away baselines, so an ordinary
+  // fixture sits at a ratio of 1.0 and venue moves it either side.
+  teamStrength.neutral = teamStrength.leagueXg * Math.sqrt(teamStrength.homeAdv);
+}
 
-    const blendAttack = (staticPct) => staticW * staticPct + formW * pctRecentGF(s.recentGF) + xgW * pctXgFor(s.xgFor);
-    // Conceding more goals or xG means a weaker defence, so those two invert.
-    const blendDefence = (staticPct) =>
-      staticW * staticPct + formW * (1 - pctRecentGA(s.recentGA)) + xgW * (1 - pctXgAgainst(s.xgAgainst));
+/** Band an expected-xG figure where MORE xG means an EASIER fixture.
+ *  Used for attacking difficulty: the more a league-average attack would
+ *  create against this opponent, the lower the number. */
+export function bandEase(xg) {
+  const n = teamStrength.neutral;
+  if (!(n > 0)) return 3;
+  const r = xg / n;
+  if (r < BAND_CUTS[0]) return 5;
+  if (r < BAND_CUTS[1]) return 4;
+  if (r < BAND_CUTS[2]) return 3;
+  if (r < BAND_CUTS[3]) return 2;
+  return 1;
+}
 
-    const aHome = blendAttack(pctStaticAtkHome(staticVal(s.t, "strength_attack_home", "strength_overall_home")));
-    const aAway = blendAttack(pctStaticAtkAway(staticVal(s.t, "strength_attack_away", "strength_overall_away")));
-    const dHome = blendDefence(pctStaticDefHome(staticVal(s.t, "strength_defence_home", "strength_overall_home")));
-    const dAway = blendDefence(pctStaticDefAway(staticVal(s.t, "strength_defence_away", "strength_overall_away")));
+/** Band an expected-xG figure where MORE xG means a HARDER fixture.
+ *  Used for clean-sheet difficulty: this is the OPPONENT's expected xG,
+ *  so the more they would create, the higher the number.
+ *
+ *  These two must point opposite ways. Using one bander for both inverts
+ *  clean-sheet difficulty - and nothing looks broken when that happens,
+ *  because the numbers stay in 1..5 and only a real fixture list shows
+ *  it: Spurs away at City would read as their easiest clean sheet of the
+ *  run. It cost a whole round of validation to spot. There is a test. */
+export function bandThreat(xg) {
+  return 6 - bandEase(xg);
+}
 
-    s.t.currentAttackHome = aHome;
-    s.t.currentAttackAway = aAway;
-    s.t.currentDefenceHome = dHome;
-    s.t.currentDefenceAway = dAway;
+/** The xG a league-average attack would generate against `oppId` at this
+ *  venue. Deliberately league-average rather than the actual team's
+ *  attack: fixture difficulty describes the OPPONENT, and the projection
+ *  engine already multiplies by the player's own numbers, so folding the
+ *  team's attack in here would count it twice. */
+function expectedXgAgainst(oppId, weAreHome) {
+  const d = teamStrength.dfn[oppId];
+  if (!(d > 0)) return teamStrength.neutral;
+  return teamStrength.leagueXg * d * (weAreHome ? teamStrength.homeAdv : 1);
+}
 
-    atkHome.push(aHome); atkAway.push(aAway);
-    defHome.push(dHome); defAway.push(dAway);
-  });
-
-  // Normalise the blended ratings into 1–5 difficulty bands, home and away together.
-  S.bandAttack = bandify([...atkHome, ...atkAway]);
-  S.bandDefence = bandify([...defHome, ...defAway]);
+/** The xG `oppId` would generate against a league-average defence here. */
+function expectedXgFrom(oppId, weAreHome) {
+  const a = teamStrength.atk[oppId];
+  if (!(a > 0)) return teamStrength.neutral;
+  // They attack away when we are at home.
+  return teamStrength.leagueXg * a * (weAreHome ? 1 : teamStrength.homeAdv);
 }
 
 /* =========================================================
@@ -868,20 +901,24 @@ export function buildCurrentStrength() {
  *  official — the rating the FPL game ships with
  *  attack   — how hard it is to SCORE, from the opponent's current defensive strength
  *  defence  — how hard it is to KEEP A CLEAN SHEET, from their current attack
- * "Current" strength blends FPL's preseason rating with recent form and
- * season-to-date xG - see buildCurrentStrength() above.
+ * Strength comes from match xG, solved on the server so the ratings are
+ * adjusted for who each side actually played - see buildTeamStrength().
  */
 export function difficultyOf(fx, mode = "official") {
-  const opp = S.teams[fx.opp];
-  if (!opp) return fx.fdr || 3;
-  if (mode === "attack") {
-    // Opponent defends at home when we are away.
-    return S.bandDefence(fx.home ? opp.currentDefenceAway : opp.currentDefenceHome);
+  if (mode !== "attack" && mode !== "defence") return fx.fdr || 3;
+  // Before about four gameweeks the ratings are mostly prior and every
+  // band collapses to 3. FPL's own rating is more useful than that, so
+  // fall back rather than show a flat table of threes.
+  if (!teamStrength.enoughData) return fx.fdr || 3;
+  // An opponent the ratings have never seen - a placeholder id, or a
+  // team that has not played. The fixture's own rating is better than a
+  // neutral band, because it at least says something.
+  if (teamStrength.atk[fx.opp] === undefined || teamStrength.dfn[fx.opp] === undefined) {
+    return fx.fdr || 3;
   }
-  if (mode === "defence") {
-    return S.bandAttack(fx.home ? opp.currentAttackAway : opp.currentAttackHome);
-  }
-  return fx.fdr || 3;
+  return mode === "attack"
+    ? bandEase(expectedXgAgainst(fx.opp, fx.home))
+    : bandThreat(expectedXgFrom(fx.opp, fx.home));
 }
 
 /** Upcoming fixtures for a team, starting at the next gameweek. */

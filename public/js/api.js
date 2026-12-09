@@ -67,6 +67,9 @@ export const api = {
   bootstrap: () => get(`${BASE}/bootstrap`, { ttl: 60_000 }),
   fixtures: () => get(`${BASE}/fixtures`, { ttl: 300_000 }),
   form: (last = 6) => get(`${BASE}/form?last=${last}`, { ttl: 45_000 }),
+  /** Opponent-adjusted attack and defence ratings solved from match xG.
+   *  Small payload, and it only moves when a gameweek finishes. */
+  teamStrength: () => get(`${BASE}/team-strength`, { ttl: 10 * 60_000 }),
   /** Per-gameweek stats for every player over an explicit range, with the
    *  richer fields (goals, assists, xg, xa, xgc, defensive contribution)
    *  the trailing-window call leaves out. Cached longer than form(): a

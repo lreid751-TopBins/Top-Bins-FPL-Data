@@ -131,6 +131,8 @@ export const TTL = {
   form: 45_000,
   /** Finished gameweeks never change, so keep them for a month. */
   liveFinal: 30 * 24 * 60 * 60_000,
+  /** Team strength only moves when a gameweek finishes. */
+  strength: 10 * 60_000,
 } as const;
 
 /* ---------------------------------------------------------------
@@ -550,6 +552,169 @@ export function validateDecision(input: unknown): Validated {
 }
 
 /* ---------------------------------------------------------------
+   Composed: opponent-adjusted team strength from match xG
+--------------------------------------------------------------- */
+
+/** Half-life in gameweeks for recency weighting. A match eight weeks old
+ *  counts half as much as this one, which is roughly how fast a Premier
+ *  League side's real level drifts. */
+const STRENGTH_HALF_LIFE = 8;
+/** Matches' worth of pull toward league average, so three games cannot
+ *  make a promoted side look like champions. */
+const STRENGTH_PRIOR = 4;
+/** Below this many finished gameweeks the ratings are mostly prior and
+ *  every band collapses to 3, which is less useful than FPL's own
+ *  rating. The client falls back when it sees this flag. */
+const STRENGTH_MIN_GWS = 4;
+const STRENGTH_ITERATIONS = 60;
+
+export interface TeamStrength {
+  through: number;
+  enoughData: boolean;
+  leagueXg: number;
+  homeAdv: number;
+  atk: Record<number, number>;
+  dfn: Record<number, number>;
+}
+
+interface FixtureLike {
+  event?: number | null;
+  finished?: boolean;
+  team_h: number;
+  team_a: number;
+}
+interface TeamsBootstrapLike {
+  teams?: Array<{ id: number }>;
+  elements?: Array<{ id: number; team: number }>;
+  events?: Array<{ id: number; finished?: boolean }>;
+}
+
+/**
+ * Attack and defence ratings solved from who actually played whom.
+ *
+ * The multiplicative form: the xG a side generates is
+ *   league average x their attack x the opponent's defence x venue
+ * Ratings sit around 1.0 and are found by iterating until they stop
+ * moving. This is what makes them opponent-adjusted - a team flattered
+ * by an easy run does not keep the flattery.
+ *
+ * xG, not goals: finishing is noisy over fourteen games and chances
+ * created are not. Team xG for a match is the sum of that side's
+ * players' xG that gameweek, and xG conceded is simply the opponent's
+ * figure in the same match - which avoids the old approach of summing
+ * player xGC, a figure measured while each player is on the pitch and so
+ * counted roughly eleven times per match.
+ */
+export async function buildTeamStrength(deps: Deps): Promise<TeamStrength> {
+  const boot = (await cached(deps, "bootstrap", TTL.bootstrap, "/bootstrap-static/")) as TeamsBootstrapLike;
+  const fixtures = (await cached(deps, "fixtures", TTL.fixtures, "/fixtures/")) as FixtureLike[];
+  const teamIds = (boot.teams ?? []).map((t) => t.id);
+  const playerTeam = new Map<number, number>();
+  for (const e of boot.elements ?? []) playerTeam.set(e.id, e.team);
+
+  const finishedGws = (boot.events ?? []).filter((e) => e.finished).map((e) => e.id);
+  const through = finishedGws.length ? Math.max(...finishedGws) : 0;
+  const empty: TeamStrength = {
+    through,
+    enoughData: false,
+    leagueXg: 0,
+    homeAdv: 1,
+    atk: {},
+    dfn: {},
+  };
+  if (!teamIds.length || finishedGws.length < STRENGTH_MIN_GWS) return empty;
+
+  // Team xG per gameweek, from the live rounds already cached for form.
+  const rounds = await Promise.all(
+    finishedGws.map((g) =>
+      cached(deps, `live:${g}`, TTL.liveFinal, `/event/${g}/live/`).catch(() => null)
+    )
+  );
+  const teamXg = new Map<string, number>(); // `${gw}:${teamId}` -> xG
+  rounds.forEach((data, idx) => {
+    const gw = finishedGws[idx];
+    const elements = (data as LiveLike | null)?.elements;
+    if (!Array.isArray(elements)) return;
+    for (const el of elements) {
+      const tid = playerTeam.get(el.id);
+      if (tid === undefined) continue;
+      const key = `${gw}:${tid}`;
+      teamXg.set(key, (teamXg.get(key) ?? 0) + Number(el.stats?.expected_goals ?? 0));
+    }
+  });
+
+  interface Row { team: number; opp: number; home: boolean; xgf: number; xga: number; w: number }
+  const rows: Row[] = [];
+  for (const f of fixtures) {
+    const gw = f.event;
+    if (!gw || !f.finished || !finishedGws.includes(gw)) continue;
+    const hx = teamXg.get(`${gw}:${f.team_h}`) ?? 0;
+    const ax = teamXg.get(`${gw}:${f.team_a}`) ?? 0;
+    const w = Math.pow(0.5, (through - gw) / STRENGTH_HALF_LIFE);
+    rows.push({ team: f.team_h, opp: f.team_a, home: true, xgf: hx, xga: ax, w });
+    rows.push({ team: f.team_a, opp: f.team_h, home: false, xgf: ax, xga: hx, w });
+  }
+  if (!rows.length) return empty;
+
+  const totW = rows.reduce((a, r) => a + r.w, 0);
+  const leagueXg = rows.reduce((a, r) => a + r.xgf * r.w, 0) / totW;
+  const hw = rows.filter((r) => r.home).reduce((a, r) => a + r.w, 0);
+  const aw = totW - hw;
+  const homeXg = hw > 0 ? rows.filter((r) => r.home).reduce((a, r) => a + r.xgf * r.w, 0) / hw : leagueXg;
+  const awayXg = aw > 0 ? rows.filter((r) => !r.home).reduce((a, r) => a + r.xgf * r.w, 0) / aw : leagueXg;
+  const homeAdv = awayXg > 0 ? homeXg / awayXg : 1;
+  if (!(leagueXg > 0)) return empty;
+
+  const byTeam = new Map<number, Row[]>();
+  for (const r of rows) {
+    if (!byTeam.has(r.team)) byTeam.set(r.team, []);
+    byTeam.get(r.team)!.push(r);
+  }
+  const weightOf = new Map<number, number>();
+  for (const t of teamIds) weightOf.set(t, (byTeam.get(t) ?? []).reduce((a, r) => a + r.w, 0));
+
+  const atk: Record<number, number> = {};
+  const dfn: Record<number, number> = {};
+  for (const t of teamIds) { atk[t] = 1; dfn[t] = 1; }
+
+  for (let i = 0; i < STRENGTH_ITERATIONS; i += 1) {
+    const nextAtk: Record<number, number> = {};
+    const nextDfn: Record<number, number> = {};
+    for (const t of teamIds) {
+      const mine = byTeam.get(t) ?? [];
+      let num = 0, den = 0;
+      for (const r of mine) {
+        num += r.xgf * r.w;
+        den += leagueXg * dfn[r.opp] * (r.home ? homeAdv : 1) * r.w;
+      }
+      const raw = den > 0 ? num / den : 1;
+      const w = weightOf.get(t) ?? 0;
+      nextAtk[t] = (raw * w + STRENGTH_PRIOR) / (w + STRENGTH_PRIOR);
+    }
+    for (const t of teamIds) {
+      const mine = byTeam.get(t) ?? [];
+      let num = 0, den = 0;
+      for (const r of mine) {
+        num += r.xga * r.w;
+        // The opponent attacks away when we are at home.
+        den += leagueXg * atk[r.opp] * (r.home ? 1 : homeAdv) * r.w;
+      }
+      const raw = den > 0 ? num / den : 1;
+      const w = weightOf.get(t) ?? 0;
+      nextDfn[t] = (raw * w + STRENGTH_PRIOR) / (w + STRENGTH_PRIOR);
+    }
+    const ma = teamIds.reduce((a, t) => a + nextAtk[t], 0) / teamIds.length;
+    const md = teamIds.reduce((a, t) => a + nextDfn[t], 0) / teamIds.length;
+    for (const t of teamIds) {
+      atk[t] = nextAtk[t] / (ma || 1);
+      dfn[t] = nextDfn[t] / (md || 1);
+    }
+  }
+
+  return { through, enoughData: true, leagueXg, homeAdv, atk, dfn };
+}
+
+/* ---------------------------------------------------------------
    Composed: per-gameweek points for named players
 
    The journal scores decisions by looking up what each option actually
@@ -864,6 +1029,17 @@ export function createHandler(deps: Deps) {
             );
           }
           return json({ error: "not_found" }, 404, cors);
+        }
+
+        case "team-strength": {
+          const key = "team-strength";
+          const hit = memory.get(key);
+          if (hit && deps.now() - hit.fetchedAt < TTL.strength) {
+            return json(hit.payload, 200, cors, 300);
+          }
+          const payload = await buildTeamStrength(deps);
+          memory.set(key, { payload, fetchedAt: deps.now() });
+          return json(payload, 200, cors, 300);
         }
 
         case "form": {

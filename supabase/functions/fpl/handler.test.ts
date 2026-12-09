@@ -5,6 +5,7 @@
 import {
   createHandler, _resetMemory, validateDecision, validateSquad,
   buildForm,
+  buildTeamStrength,
   type Deps, type JournalRow, type NewDecision, type SquadRow, type NewSquad,
   type RatingRow, type NewRating,
 } from "./handler.ts";
@@ -1365,4 +1366,98 @@ Deno.test("form: the boot call is unchanged and stays lean", async () => {
   assertEquals("goals" in out, false);
   assertEquals("defcon" in out, false);
   assertEquals("xg" in out, false);
+});
+
+
+/* ---------------- Team strength ---------------- */
+
+Deno.test("team strength: too few gameweeks returns a flag, not fabricated ratings", async () => {
+  // Under four finished gameweeks the prior dominates and every band
+  // collapses to 3, which is worse than FPL's own rating. Say so rather
+  // than hand back numbers that look computed.
+  const h = harness();
+  const out = await buildTeamStrength(h.deps);
+  // BOOTSTRAP has one finished gameweek (11), so this is the thin case.
+  assertEquals(out.enoughData, false);
+  assertEquals(Object.keys(out.atk).length, 0);
+});
+
+Deno.test("team strength: ratings are opponent-adjusted and centre on 1.0", async () => {
+  const events: Array<{ id: number; finished: boolean }> = [];
+  for (let g = 1; g <= 8; g += 1) events.push({ id: g, finished: true });
+  const teams = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const elements = [
+    { id: 11, team: 1 }, { id: 22, team: 2 }, { id: 33, team: 3 }, { id: 44, team: 4 },
+  ];
+  // A round robin where team 1 creates a lot and concedes little, team 4
+  // the reverse. Fixed pairings so each side's schedule is identical in
+  // strength - any rating difference has to come from performance.
+  const pairs: Array<[number, number]> = [[1, 2], [3, 4], [1, 3], [2, 4], [1, 4], [2, 3], [2, 1], [4, 3]];
+  const fixtures = pairs.map((p, i) => ({
+    id: i + 1, event: i + 1, finished: true, team_h: p[0], team_a: p[1],
+  }));
+  const XG: Record<number, number> = { 1: 2.4, 2: 1.5, 3: 1.2, 4: 0.6 };
+
+  const deps = {
+    ...harness().deps,
+    async fplGet(path: string) {
+      if (path === "/bootstrap-static/") return { events, teams, elements };
+      if (path === "/fixtures/") return fixtures;
+      if (path.startsWith("/event/")) {
+        const gw = Number(path.split("/")[2]);
+        const fx = fixtures.find((f) => f.event === gw)!;
+        return {
+          elements: elements
+            .filter((e) => e.team === fx.team_h || e.team === fx.team_a)
+            .map((e) => ({ id: e.id, stats: { expected_goals: XG[e.team] } })),
+        };
+      }
+      throw new Error("404 " + path);
+    },
+  };
+  const out = await buildTeamStrength(deps as typeof deps);
+  assertEquals(out.enoughData, true);
+
+  const mean = (o: Record<number, number>) =>
+    Object.values(o).reduce((a, b) => a + b, 0) / Object.values(o).length;
+  // Normalised, so the average team is exactly 1.0 on both.
+  assertEquals(Math.abs(mean(out.atk) - 1) < 1e-6, true);
+  assertEquals(Math.abs(mean(out.dfn) - 1) < 1e-6, true);
+
+  // Team 1 creates the most, team 4 the least.
+  assertEquals(out.atk[1] > out.atk[4], true);
+  // Team 1 faces sides that create little, so its defence rating (goals
+  // conceded relative to average) should be the best - LOWER is better.
+  assertEquals(out.dfn[1] < out.dfn[4], true);
+  // Home advantage falls out of the data rather than being assumed.
+  assertEquals(out.homeAdv > 0, true);
+  assertEquals(out.leagueXg > 0, true);
+});
+
+Deno.test("team strength: a team with no finished matches is not invented", async () => {
+  const events: Array<{ id: number; finished: boolean }> = [];
+  for (let g = 1; g <= 6; g += 1) events.push({ id: g, finished: true });
+  const teams = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const elements = [{ id: 11, team: 1 }, { id: 22, team: 2 }, { id: 33, team: 3 }];
+  // Team 3 never plays - a mid-season expansion or a data gap.
+  const fixtures = [1, 2, 3, 4, 5, 6].map((g) => ({
+    id: g, event: g, finished: true, team_h: g % 2 ? 1 : 2, team_a: g % 2 ? 2 : 1,
+  }));
+  const deps = {
+    ...harness().deps,
+    async fplGet(path: string) {
+      if (path === "/bootstrap-static/") return { events, teams, elements };
+      if (path === "/fixtures/") return fixtures;
+      if (path.startsWith("/event/")) {
+        return { elements: [{ id: 11, stats: { expected_goals: 1.5 } }, { id: 22, stats: { expected_goals: 1.2 } }] };
+      }
+      throw new Error("404 " + path);
+    },
+  };
+  const out = await buildTeamStrength(deps as typeof deps);
+  // No matches means no evidence, so the prior holds it at the average
+  // rather than NaN or a wild number from dividing by zero.
+  assertEquals(Number.isFinite(out.atk[3]), true);
+  assertEquals(Number.isFinite(out.dfn[3]), true);
+  assertEquals(Math.abs(out.atk[3] - 1) < 0.35, true);
 });
