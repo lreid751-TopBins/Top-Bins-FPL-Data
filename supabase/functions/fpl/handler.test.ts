@@ -4,6 +4,7 @@
  */
 import {
   createHandler, _resetMemory, validateDecision, validateSquad,
+  buildForm,
   type Deps, type JournalRow, type NewDecision, type SquadRow, type NewSquad,
   type RatingRow, type NewRating,
 } from "./handler.ts";
@@ -1309,4 +1310,59 @@ Deno.test("rate-team still returns the score if storing or announcing it fails",
   assertEquals(res.status, 200, "a storage or Discord failure shouldn't turn a valid score into an error");
   const body = await res.json() as { pct: number };
   assert(body.pct > 0, `expected a positive score, got ${body.pct}`);
+});
+
+/* Current gameweek in BOOTSTRAP is 12. The harness's synthetic live
+   round reports total_points = the gameweek number, minutes 90, and for
+   player 1 xg 0.5 / xa 0.2 / defensive_contribution 3. goals_scored and
+   assists are absent from it, which is itself worth asserting: a missing
+   stat has to read as 0, not undefined, or summing a range yields NaN. */
+
+Deno.test("form: an explicit range returns exactly those gameweeks, with the richer stats", async () => {
+  const h = harness();
+  const out = await buildForm(h.deps, 6, { from: 5, to: 7 });
+  assertEquals(out.gws, [5, 6, 7]);
+  assertEquals(out.points[1], [5, 6, 7]);
+  assertEquals(out.minutes[1], [90, 90, 90]);
+
+  // The fields the boot call does not carry.
+  assertEquals(out.xg?.[1], [0.5, 0.5, 0.5]);
+  assertEquals(out.xa?.[1], [0.2, 0.2, 0.2]);
+  assertEquals(out.defcon?.[1], [3, 3, 3]);
+  // xgc backs the xGC and xGC/90 columns, so it has to range too.
+  assertEquals(out.xgc?.[1], [1.1, 1.1, 1.1]);
+  // Absent in the payload - must be 0, not undefined.
+  assertEquals(out.goals?.[1], [0, 0, 0]);
+  assertEquals(out.assists?.[1], [0, 0, 0]);
+  assertEquals(out.xgi[1]?.map((v: number | null) => Number(v!.toFixed(2))), [0.7, 0.7, 0.7]);
+});
+
+Deno.test("form: a range reaching past the current gameweek is clamped, not padded", async () => {
+  // GW20 has not been played. Asking for 10-20 must come back as 10-12,
+  // not eight gameweeks of nulls that read like a player who stopped.
+  const h = harness();
+  const out = await buildForm(h.deps, 6, { from: 10, to: 20 });
+  assertEquals(out.gws, [10, 11, 12]);
+  assertEquals(out.points[1]?.length, 3);
+});
+
+Deno.test("form: a reversed or out-of-bounds range still returns something sane", async () => {
+  const h = harness();
+  // to before from - clamped to a single gameweek rather than empty.
+  const back = await buildForm(h.deps, 6, { from: 8, to: 3 });
+  assertEquals(back.gws, [8]);
+  // from below 1.
+  const low = await buildForm(h.deps, 6, { from: -4, to: 2 });
+  assertEquals(low.gws, [1, 2]);
+});
+
+Deno.test("form: the boot call is unchanged and stays lean", async () => {
+  // The trailing-window shape must not start carrying the richer fields:
+  // every page load pays for that, and nothing on screen uses them yet.
+  const h = harness();
+  const out = await buildForm(h.deps, 3);
+  assertEquals(out.gws, [10, 11, 12]);
+  assertEquals("goals" in out, false);
+  assertEquals("defcon" in out, false);
+  assertEquals("xg" in out, false);
 });

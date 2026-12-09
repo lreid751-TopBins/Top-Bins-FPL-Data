@@ -298,7 +298,26 @@ interface LiveLike {
   }>;
 }
 
-export async function buildForm(deps: Deps, last: number) {
+/**
+ * Per-gameweek stats for every player.
+ *
+ * Two shapes, one function. `last` is the trailing window the app loads
+ * at boot; `from`/`to` is an explicit range the Player Finder asks for
+ * when someone filters on, say, GW5-12.
+ *
+ * The richer fields (goals, assists, xg, xa, defensive contribution) are
+ * only harvested for an explicit range. The boot call fetches every
+ * player for six gameweeks on every page load, and tripling that payload
+ * to carry columns nothing is showing yet would be a cost paid by
+ * everyone for the benefit of the few who open the range picker. The
+ * live rounds behind both are the same cached objects either way, so the
+ * wider call costs fetches only the first time a gameweek is seen.
+ */
+export async function buildForm(
+  deps: Deps,
+  last: number,
+  range?: { from: number; to: number },
+) {
   const boot = (await cached(deps, "bootstrap", TTL.bootstrap, "/bootstrap-static/")) as BootstrapLike;
   const events = boot.events ?? [];
   const current =
@@ -307,7 +326,16 @@ export async function buildForm(deps: Deps, last: number) {
   if (!currentId) return { gws: [], points: {}, minutes: {}, xgi: {}, current: 0 };
 
   const gws: number[] = [];
-  for (let g = Math.max(1, currentId - last + 1); g <= currentId; g++) gws.push(g);
+  if (range) {
+    // Never past the current gameweek - a range reaching into the future
+    // would ask for live rounds that do not exist yet and come back as
+    // a wall of nulls that look like a player who stopped playing.
+    const lo = Math.max(1, Math.min(range.from, currentId));
+    const hi = Math.max(lo, Math.min(range.to, currentId));
+    for (let g = lo; g <= hi; g++) gws.push(g);
+  } else {
+    for (let g = Math.max(1, currentId - last + 1); g <= currentId; g++) gws.push(g);
+  }
 
   const rounds = await Promise.all(
     gws.map((g) =>
@@ -317,6 +345,13 @@ export async function buildForm(deps: Deps, last: number) {
 
   const points: Record<number, Array<number | null>> = {};
   const minutes: Record<number, Array<number | null>> = {};
+  // Only populated for an explicit range - see the note on the signature.
+  const goals: Record<number, Array<number | null>> = {};
+  const assists: Record<number, Array<number | null>> = {};
+  const xg: Record<number, Array<number | null>> = {};
+  const xa: Record<number, Array<number | null>> = {};
+  const defcon: Record<number, Array<number | null>> = {};
+  const xgc: Record<number, Array<number | null>> = {};
   // Expected goal involvements (xg + xa) per player per gameweek - same
   // /event/{gw}/live/ calls already being made for points/minutes, so this
   // is free (no extra fetches). Lets the frontend re-weight a player's
@@ -332,14 +367,34 @@ export async function buildForm(deps: Deps, last: number) {
         points[el.id] = new Array(gws.length).fill(null);
         minutes[el.id] = new Array(gws.length).fill(null);
         xgi[el.id] = new Array(gws.length).fill(null);
+        if (range) {
+          goals[el.id] = new Array(gws.length).fill(null);
+          assists[el.id] = new Array(gws.length).fill(null);
+          xg[el.id] = new Array(gws.length).fill(null);
+          xa[el.id] = new Array(gws.length).fill(null);
+          defcon[el.id] = new Array(gws.length).fill(null);
+          xgc[el.id] = new Array(gws.length).fill(null);
+        }
       }
+      const g = Number(el.stats?.expected_goals ?? 0);
+      const a = Number(el.stats?.expected_assists ?? 0);
       points[el.id][idx] = el.stats?.total_points ?? 0;
       minutes[el.id][idx] = el.stats?.minutes ?? 0;
-      xgi[el.id][idx] = Number(el.stats?.expected_goals ?? 0) + Number(el.stats?.expected_assists ?? 0);
+      xgi[el.id][idx] = g + a;
+      if (range) {
+        goals[el.id][idx] = el.stats?.goals_scored ?? 0;
+        assists[el.id][idx] = el.stats?.assists ?? 0;
+        xg[el.id][idx] = g;
+        xa[el.id][idx] = a;
+        defcon[el.id][idx] = Number(el.stats?.defensive_contribution ?? 0);
+        xgc[el.id][idx] = Number(el.stats?.expected_goals_conceded ?? 0);
+      }
     }
   });
 
-  return { gws, points, minutes, xgi, current: currentId };
+  return range
+    ? { gws, points, minutes, xgi, goals, assists, xg, xa, defcon, xgc, current: currentId }
+    : { gws, points, minutes, xgi, current: currentId };
 }
 
 /* ---------------------------------------------------------------
@@ -812,13 +867,26 @@ export function createHandler(deps: Deps) {
         }
 
         case "form": {
+          // ?from&to asks for an explicit range (the Player Finder's
+          // gameweek filter); ?last keeps the trailing-window shape the
+          // app boots with. Clamped to the 38 a season actually has, so
+          // a hand-typed query cannot ask for a thousand live rounds.
+          const rawFrom = Number(url.searchParams.get("from"));
+          const rawTo = Number(url.searchParams.get("to"));
+          const hasRange = Number.isFinite(rawFrom) && Number.isFinite(rawTo) && rawFrom > 0 && rawTo > 0;
+          const range = hasRange
+            ? {
+                from: Math.min(Math.max(Math.round(rawFrom), 1), 38),
+                to: Math.min(Math.max(Math.round(rawTo), 1), 38),
+              }
+            : undefined;
           const last = Math.min(Math.max(Number(url.searchParams.get("last")) || 6, 1), 12);
-          const key = `form:${last}`;
+          const key = range ? `form:${range.from}-${range.to}` : `form:${last}`;
           const hit = memory.get(key);
           if (hit && deps.now() - hit.fetchedAt < TTL.form) {
             return json(hit.payload, 200, cors, 40);
           }
-          const payload = await buildForm(deps, last);
+          const payload = await buildForm(deps, last, range);
           memory.set(key, { payload, fetchedAt: deps.now() });
           return json(payload, 200, cors, 40);
         }

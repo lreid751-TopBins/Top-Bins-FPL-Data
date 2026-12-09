@@ -144,6 +144,38 @@ export function xaFor(element, gw) {
 }
 
 const gws = [7, 8, 9, 10, 11, 12];
+/** Per-gameweek fixtures for an explicit range, mirroring what the real
+ *  /form?from&to returns. Deterministic, from the same hashes the
+ *  trailing-window fixtures use, so a range overlapping the last six
+ *  agrees with them rather than contradicting. */
+export function rangeForm(from, to) {
+  const lo = Math.max(1, Math.min(from, CURRENT_GW));
+  const hi = Math.max(lo, Math.min(to, CURRENT_GW));
+  const rgws = [];
+  for (let g = lo; g <= hi; g += 1) rgws.push(g);
+  const mk = (fn) => {
+    const out = {};
+    elements.forEach((e) => { out[e.id] = rgws.map((g) => fn(e, g)); });
+    return out;
+  };
+  const mins = mk((e, g) => (statHash(e.id, g, 31) > 14 ? 20 + (statHash(e.id, g, 17) % 71) : 0));
+  const xg = mk((e, g) => xgFor(e.id, g));
+  const xa = mk((e, g) => xaFor(e.id, g));
+  const xgi = {};
+  Object.keys(xg).forEach((id) => { xgi[id] = xg[id].map((v, i) => v + xa[id][i]); });
+  return {
+    gws: rgws,
+    points: mk((e, g) => statHash(e.id, g, 53) % 15),
+    minutes: mins,
+    goals: mk((e, g) => (statHash(e.id, g, 71) > 88 ? 1 : 0)),
+    assists: mk((e, g) => (statHash(e.id, g, 89) > 90 ? 1 : 0)),
+    xg, xa, xgi,
+    xgc: mk((e, g) => (statHash(e.id, g, 43) % 30) / 10),
+    defcon: mk((e, g) => statHash(e.id, g, 59) % 14),
+    current: CURRENT_GW,
+  };
+}
+
 const formPoints = {};
 const formMinutes = {};
 const formXgi = {};
@@ -205,6 +237,11 @@ const MOCK = {
   "/api/bootstrap": { events, teams, element_types, elements, total_players: 11000000 },
   "/api/fixtures": fixtures,
   "/api/form?last=6": { gws, points: formPoints, minutes: formMinutes, xgi: formXgi, current: CURRENT_GW },
+  // An explicit gameweek range, the shape the Player Finder's range
+  // picker asks for. Carries the richer per-gameweek fields the trailing
+  // -window call deliberately leaves out. Keyed by the range so a test
+  // can ask for a specific one; rangeForm() below builds any of them.
+  "/api/form-range": null,
   [`/api/live/${CURRENT_GW}`]: {
     elements: elements.map((e) => ({
       id: e.id,

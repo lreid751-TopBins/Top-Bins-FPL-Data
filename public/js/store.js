@@ -38,6 +38,13 @@ export const S = {
     fTeams: new Set(), // club ids as strings; empty = every team
     teamPickerOpen: false,
     // Scout
+    // Player Finder gameweek range. null/null means season totals,
+
+    // which is the default and what the app boots with.
+
+    scoutGwFrom: null,
+
+    scoutGwTo: null,
     scoutSort: { k: "total_points", dir: -1 },
     per90: false,
     scoutExtraCols: new Set(), // opt-in derived stats (chance quality, boom rate, set pieces) - not permanent columns, the table's already dense
@@ -605,6 +612,101 @@ export function buildFixtureIndex(fixtures) {
  *
  *  teamResults() counts the same matches but only returns totals, and a
  *  form line needs the order they came in. */
+/* =========================================================
+   Gameweek-range stats for the Player Finder
+   ========================================================= */
+
+/** Holds whatever range is currently loaded, plus its status. Null range
+ *  means the season totals from bootstrap, which is the default. */
+export const formRange = { from: null, to: null, data: null, loading: false, error: null };
+
+export async function loadFormRange(from, to) {
+  if (from == null || to == null) {
+    formRange.from = formRange.to = formRange.data = null;
+    formRange.loading = false;
+    formRange.error = null;
+    return null;
+  }
+  formRange.from = from;
+  formRange.to = to;
+  formRange.loading = true;
+  formRange.error = null;
+  try {
+    const payload = await api.formRange(from, to);
+    // A slower earlier request must not overwrite a newer range the user
+    // has since picked - check we are still the range being asked for.
+    if (formRange.from !== from || formRange.to !== to) return null;
+    formRange.data = payload;
+    formRange.loading = false;
+    return payload;
+  } catch (err) {
+    if (formRange.from !== from || formRange.to !== to) return null;
+    formRange.loading = false;
+    formRange.error = err;
+    formRange.data = null;
+    throw err;
+  }
+}
+
+const sumOf = (arr) => (Array.isArray(arr) ? arr.reduce((a, v) => a + (Number(v) || 0), 0) : 0);
+
+/**
+ * S.players with every range-sensitive stat recomputed over the loaded
+ * gameweek range, and the derived figures rebuilt from those.
+ *
+ * Returning a whole derived pool rather than patching the view is what
+ * keeps this cheap: every column formatter, every sort comparator and
+ * every filter in the Player Finder reads the same field names it always
+ * did, so none of them needed to learn about ranges.
+ *
+ * Price, ownership, net transfers, expected minutes and fixture
+ * difficulty are deliberately NOT recomputed. They are either current or
+ * forward-looking - a player's price over GW5-12 is not a thing - so
+ * they stay as they are, and the view marks them.
+ */
+export function playersInRange() {
+  const d = formRange.data;
+  if (!d || !Array.isArray(d.gws) || !d.gws.length) return S.players;
+
+  const per90 = (total, mins) => (mins > 0 ? (total / mins) * 90 : 0);
+
+  return S.players.map((p) => {
+    const mins = sumOf(d.minutes?.[p.id]);
+    const pts = sumOf(d.points?.[p.id]);
+    const goals = sumOf(d.goals?.[p.id]);
+    const assists = sumOf(d.assists?.[p.id]);
+    const xg = sumOf(d.xg?.[p.id]);
+    const xa = sumOf(d.xa?.[p.id]);
+    const xgi = xg + xa;
+    const xgc = sumOf(d.xgc?.[p.id]);
+    const defcon = sumOf(d.defcon?.[p.id]);
+    return {
+      ...p,
+      minutes: mins,
+      total_points: pts,
+      goals,
+      assists,
+      xg,
+      xa,
+      xgi,
+      xgc,
+      defcon,
+      xg90: per90(xg, mins),
+      xa90: per90(xa, mins),
+      xgi90: per90(xgi, mins),
+      xgc90: per90(xgc, mins),
+      defcon90: per90(defcon, mins),
+      pts90: per90(pts, mins),
+      gi: goals + assists,
+      gi90: per90(goals + assists, mins),
+      overperf: goals + assists - xgi,
+      // Points per million over the range, not over the season - the
+      // whole question being asked is "who paid off during these weeks".
+      ppm: p.price > 0 ? pts / p.price : 0,
+    };
+  });
+}
+
 export function teamForm(teamId, { before = 39, count = 5 } = {}) {
   const byGw = S.fxByTeamGw[teamId] || {};
   const out = [];

@@ -530,6 +530,24 @@ body.mk { background: var(--panel); }
   .nl-form .fld, .nl-submit { width: 100%; }
 }
 
+/* Gameweek range picker (Player Finder). Sits with the display toggles
+   rather than the identity filters: it changes WHAT the numbers measure,
+   not which players are listed. */
+.gwr { display: inline-flex; align-items: center; gap: 4px; }
+.gwr select {
+  background: var(--raise); border: 1px solid var(--line); color: var(--chalk);
+  border-radius: 7px; padding: 5px 6px; font-size: 12px; font-family: "JetBrains Mono", monospace;
+}
+.gwr-dash { color: var(--muted-2); font-size: 11px; }
+.gwr-go, .gwr-clear { padding: 5px 9px; font-size: 11.5px; }
+.gwr.on select { border-color: var(--gold-deep); }
+.gwr.on .gwr-go { color: var(--gold); }
+.gwr.is-loading { opacity: 0.7; }
+.gwr-note {
+  margin: 8px 0 0; max-width: 78ch; line-height: 1.55;
+  border-left: 2px solid var(--gold-deep); padding-left: 10px;
+}
+
 /* ---------------- Shared primitives (components.js) ----------------
    Dialogs, toasts, avatars, pending states and form fields. Every rule
    here reads the theme variables rather than naming a colour, so a

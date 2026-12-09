@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..");
 
-import { MOCK, CURRENT_GW, squadPicks, seedDecisions, pointsPayload, teamsWindowPayload } from "./mock-data.mjs";
+import { MOCK, CURRENT_GW, squadPicks, seedDecisions, pointsPayload, teamsWindowPayload, rangeForm } from "./mock-data.mjs";
 
 /* ---------------- jsdom harness ---------------- */
 // app.html, not index.html: the root is the marketing front door now,
@@ -45,6 +45,11 @@ global.fetch = async (url, init = {}) => {
   const p = String(url).replace("http://localhost:3000", "");
   const method = init.method ?? "GET";
   const ok = (body, status = 200) => ({ ok: true, status, json: async () => body });
+
+  if (p.startsWith("/api/form?") && p.includes("from=")) {
+    const q = new URLSearchParams(p.split("?")[1] ?? "");
+    return ok(rangeForm(Number(q.get("from")), Number(q.get("to"))));
+  }
 
   if (p.startsWith("/api/points")) {
     const q = new URLSearchParams(p.split("?")[1] ?? "");
@@ -4918,6 +4923,94 @@ check("the signup form is accessible and does not over-validate", () => {
     if (loose.test(bad)) throw new Error(`would accept an invalid address: ${bad}`);
   }
   return "real label, errors announced, 3 valid addresses pass and 3 invalid fail";
+});
+
+/* ---------------- Player Finder: gameweek range ---------------- */
+const storeMod = await import("../public/js/store.js");
+const scoutMod = await import("../public/js/views/scout.js");
+
+await storeMod.loadFormRange(5, 8);
+const ranged = storeMod.playersInRange();
+const seasonPool = storeMod.S.players;
+
+check("a gameweek range recomputes the stats, and only the ones it can", () => {
+  if (ranged === seasonPool) throw new Error("the pool was not recomputed for the range");
+  if (ranged.length !== seasonPool.length) throw new Error("the range changed how many players exist");
+
+  const a = ranged[0];
+  const b = seasonPool.find((p) => p.id === a.id);
+  if (!b) throw new Error("player ids did not survive the transform");
+
+  // Four gameweeks cannot contain a season. If any of these match the
+  // season figure exactly the transform silently did nothing.
+  if (a.minutes > 4 * 90) throw new Error(`${a.minutes} minutes over 4 gameweeks is impossible`);
+  if (a.minutes === b.minutes && a.total_points === b.total_points) {
+    throw new Error("minutes and points are unchanged - the range was not applied");
+  }
+
+  // Derived figures must be rebuilt from the ranged totals, not carried
+  // over. This is the bug that would otherwise hide: a ranged xGI with a
+  // season xGI/90 beside it, both looking plausible.
+  const expect90 = a.minutes > 0 ? (a.xgi / a.minutes) * 90 : 0;
+  if (Math.abs(a.xgi90 - expect90) > 1e-9) throw new Error("xgi90 was not rebuilt from the ranged totals");
+  if (Math.abs(a.xgi - (a.xg + a.xa)) > 1e-9) throw new Error("xgi does not equal xg + xa over the range");
+  if (Math.abs(a.overperf - (a.goals + a.assists - a.xgi)) > 1e-9) throw new Error("overperf not rebuilt");
+
+  // And the ones a past window has no value for must NOT move.
+  for (const k of ["price", "selected", "netTransfers", "xMin"]) {
+    if (a[k] !== b[k]) throw new Error(`${k} changed with the range, but it is a current figure`);
+  }
+  return `${ranged.length} players recomputed over 4 gameweeks, forward-looking fields untouched`;
+});
+
+check("the minutes floor eases for a short range so the table is not empty", () => {
+  // 270 minutes is three full games. Over GW5-8 only 360 are available,
+  // so the season default would filter out anyone who missed a match.
+  const eased = scoutMod.effectiveMinMins({ ...storeMod.S.ui, fMinMins: 270 });
+  if (eased >= 270) throw new Error(`floor stayed at ${eased} for a 4-gameweek window`);
+  if (eased !== 180) throw new Error(`expected 180 (half of 4x90), got ${eased}`);
+
+  // But a floor the user set themselves is theirs.
+  const mine = scoutMod.effectiveMinMins({ ...storeMod.S.ui, fMinMins: 500 });
+  if (mine !== 500) throw new Error("an explicitly set minutes floor was overridden");
+  return "eased 270 -> 180 for 4 gameweeks, a user-set floor left alone";
+});
+
+check("the range picker renders, and says what it does not cover", () => {
+  renderScout(panel("panel-scout"));
+  const root = panel("panel-scout");
+  if (!root.querySelector("#sGwFrom") || !root.querySelector("#sGwTo")) {
+    throw new Error("no gameweek range picker rendered");
+  }
+  if (!root.querySelector("#sGwApply")) throw new Error("no apply control");
+  if (!root.querySelector("#sGwClear")) throw new Error("no way back to season totals while a range is active");
+
+  // Neither select may offer a gameweek that has not been played - the
+  // backend clamps, but offering GW30 in December is a promise it cannot keep.
+  const latest = storeMod.S.currentGw || 1;
+  const highest = Math.max(...[...root.querySelectorAll("#sGwTo option")].map((o) => Number(o.value)));
+  if (highest > latest) throw new Error(`the picker offers GW${highest} but only GW${latest} has been played`);
+
+  const note = root.querySelector(".gwr-note");
+  if (!note) throw new Error("nothing tells the reader which columns ignore the range");
+  // Every column that ignores the range has to be named, including the
+  // two that keep their own window - a reader should not have to work
+  // out which half of the table moved.
+  for (const word of ["Price", "ownership", "fixture difficulty", "Last 6", "Boom rate"]) {
+    if (!note.textContent.includes(word)) throw new Error(`the note does not mention ${word}`);
+  }
+  return `picker present, ${highest} gameweeks offered, exclusions stated`;
+});
+
+await storeMod.loadFormRange(null, null);
+check("clearing the range returns the season pool untouched", () => {
+  const back = storeMod.playersInRange();
+  if (back !== storeMod.S.players) throw new Error("clearing did not return the original pool");
+  renderScout(panel("panel-scout"));
+  if (panel("panel-scout").querySelector(".gwr-note")) {
+    throw new Error("the range note is still showing with no range active");
+  }
+  return "back to season totals, note gone";
 });
 
 /* ---------------- Report ---------------- */

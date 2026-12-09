@@ -1,9 +1,13 @@
-import { S, runDifficulty, saveWatchlist, n, f1, f2, signed } from "../store.js";
+import {
+  S, runDifficulty, saveWatchlist, n, f1, f2, signed,
+  formRange, loadFormRange, playersInRange,
+} from "../store.js";
 import {
   $, $$, esc, th, sparkline, fixtureStrip, availabilityFlag, setPieceFlag, profileHint,
 } from "../ui.js";
 import { scatter, POS_COLOR, wireScatterZoom } from "../charts.js";
 import { openPlayerDetail } from "../playerDetail.js";
+import { toast } from "../components.js";
 import {
   positionSelect, teamFilter, teamAllows, wireIdentityFilters,
   filterChips, wireFilterChips, identityChips, clearIdentity,
@@ -127,6 +131,56 @@ function thresholdMenu(u, activeCount) {
 const SCOUT_DEFAULTS = { fMaxPrice: 17, fMinMins: 270, fMinPoints: 0, fMinDefcon90: 0, fWatchOnly: false };
 const REFINE_KEYS = ["price", "mins", "points", "dc"];
 
+const TOTAL_GWS = 38;
+
+/** Latest gameweek there is data for. A range can never reach past it. */
+function latestPlayedGw() {
+  return S.currentGw || S.nextGw - 1 || 1;
+}
+
+/* Gameweek range picker. Two selects rather than a preset list, because
+   the useful ranges are personal - the weeks since a manager's wildcard,
+   the run a player has been fit for - and no fixed set of presets covers
+   those. "Season" clears back to the bootstrap totals. */
+function gwRangePicker(u) {
+  const latest = latestPlayedGw();
+  const active = !!formRange.data;
+  const from = u.scoutGwFrom ?? 1;
+  const to = u.scoutGwTo ?? latest;
+  const opts = (sel, lo, hi) => {
+    let out = "";
+    for (let g = lo; g <= hi; g += 1) out += `<option value="${g}" ${g === sel ? "selected" : ""}>GW${g}</option>`;
+    return out;
+  };
+  return `<span class="gwr ${active ? "on" : ""} ${formRange.loading ? "is-loading" : ""}" role="group" aria-label="Gameweek range">
+    <select id="sGwFrom" aria-label="Range starts at gameweek">${opts(from, 1, latest)}</select>
+    <span class="gwr-dash" aria-hidden="true">–</span>
+    <select id="sGwTo" aria-label="Range ends at gameweek">${opts(to, 1, latest)}</select>
+    <button class="btn ghost gwr-go" id="sGwApply" ${formRange.loading ? "disabled" : ""}>${formRange.loading ? "Loading…" : "Apply"}</button>
+    ${active ? `<button class="btn ghost gwr-clear" id="sGwClear" title="Back to season totals">Season ✕</button>` : ""}
+  </span>`;
+}
+
+/* Says plainly which columns the range does NOT touch. Price, ownership,
+   net transfers, expected minutes and fixture difficulty are current or
+   forward-looking - a player's price "over GW5-12" is not a thing - so
+   they keep their live values, and a reader should not have to guess
+   which half of the table moved. */
+function rangeNote() {
+  if (!formRange.data) return "";
+  const gws = formRange.data.gws;
+  const span = gws.length ? `GW${gws[0]}\u2013GW${gws[gws.length - 1]}` : "";
+  const floor = effectiveMinMins();
+  const floorNote =
+    S.ui.fMinMins === SCOUT_DEFAULTS.fMinMins && floor !== SCOUT_DEFAULTS.fMinMins
+      ? ` Minutes floor eased to ${floor} for a ${gws.length}-gameweek window.`
+      : "";
+  return `<p class="hint gwr-note">Stats are ${esc(span)} only.
+    Price, ownership, net transfers, expected minutes and fixture difficulty stay current \u2014 they are not
+    things a past window has a value for. Last 6 and Boom rate keep their own six-gameweek
+    window, which is what their names say.${floorNote}</p>`;
+}
+
 function scoutChips(u) {
   return [
     ...identityChips(),
@@ -151,13 +205,30 @@ function clearScoutFilter(key) {
   if (all || key === "watch") u.fWatchOnly = SCOUT_DEFAULTS.fWatchOnly;
 }
 
+/* The minutes floor has to move with the range or a short one empties
+   the table: 270 minutes is three full games, and GW10-13 only offers
+   four. Scaled to half the minutes actually available, capped at the
+   season default so a long range behaves exactly as before. Only applied
+   while the filter is still at its default - a floor the user set
+   themselves is theirs, not ours to override. */
+export function effectiveMinMins(u = S.ui) {
+  if (u.fMinMins !== SCOUT_DEFAULTS.fMinMins) return u.fMinMins;
+  const gws = formRange.data?.gws?.length;
+  if (!gws) return u.fMinMins;
+  return Math.min(SCOUT_DEFAULTS.fMinMins, Math.round(gws * 90 * 0.5));
+}
+
 function viewData() {
   const u = S.ui;
   const q = u.fQuery.toLowerCase().trim();
-  return S.players
+  const minMins = effectiveMinMins(u);
+  // playersInRange() hands back S.players untouched when no range is
+  // loaded, so every column, sort and filter below reads the same field
+  // names it always did and none of them had to learn about ranges.
+  return playersInRange()
     .filter(
       (p) =>
-        p.minutes >= u.fMinMins &&
+        p.minutes >= minMins &&
         p.price <= u.fMaxPrice &&
         p.total_points >= u.fMinPoints &&
         p.defcon90 >= u.fMinDefcon90 &&
@@ -213,6 +284,7 @@ export function renderScout(root) {
 
         <div class="fb-group fb-view" role="group" aria-label="How they're shown">
           <span class="hint fb-count"><b class="mono">${data.length}</b> players</span>
+          ${gwRangePicker(u)}
           <div class="seg" role="group" aria-label="Rate basis">
             <button data-p90="0" ${!u.per90 ? 'aria-pressed="true"' : ""}>Season totals</button>
             <button data-p90="1" ${u.per90 ? 'aria-pressed="true"' : ""}>Per 90</button>
@@ -233,6 +305,7 @@ export function renderScout(root) {
            numeric ones live behind the Filters button, so a chip is the
            only thing that tells you they are on. -->
       ${filterChips(scoutChips(u).filter((c) => REFINE_KEYS.includes(c.key)))}
+      ${rangeNote()}
     </div>
 
     <div class="twrap">
@@ -398,6 +471,43 @@ function wire(root) {
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     };
+
+  // Gameweek range. Apply is an explicit button rather than firing on
+  // every select change, because each apply is a real network call that
+  // can fetch a dozen live rounds - stepping "from" GW1 to GW8 would
+  // otherwise fire seven of them, six of which nobody wanted.
+  const gwFrom = $("#sGwFrom", root);
+  const gwTo = $("#sGwTo", root);
+  const gwApply = $("#sGwApply", root);
+  const gwClear = $("#sGwClear", root);
+  if (gwFrom) gwFrom.onchange = () => { u.scoutGwFrom = Number(gwFrom.value); };
+  if (gwTo) gwTo.onchange = () => { u.scoutGwTo = Number(gwTo.value); };
+  if (gwApply) {
+    gwApply.onclick = async () => {
+      let from = Number(gwFrom?.value) || 1;
+      let to = Number(gwTo?.value) || from;
+      // Picking them the wrong way round is an easy slip and a strange
+      // thing to refuse, so swap rather than complain.
+      if (from > to) [from, to] = [to, from];
+      u.scoutGwFrom = from;
+      u.scoutGwTo = to;
+      re();
+      try {
+        await loadFormRange(from, to);
+      } catch {
+        toast("Could not load that gameweek range. Showing season totals.", { kind: "error" });
+      }
+      re();
+    };
+  }
+  if (gwClear) {
+    gwClear.onclick = async () => {
+      u.scoutGwFrom = null;
+      u.scoutGwTo = null;
+      await loadFormRange(null, null);
+      re();
+    };
+  }
 
   // Position and team are shared across tabs now, so filters.js owns both
   // the markup and the handler - this view just says where they live.

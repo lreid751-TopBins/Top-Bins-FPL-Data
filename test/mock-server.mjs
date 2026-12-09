@@ -10,7 +10,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MOCK, pointsPayload, teamsWindowPayload, seedDecisions, CURRENT_GW } from "./mock-data.mjs";
+import { MOCK, pointsPayload, teamsWindowPayload, seedDecisions, CURRENT_GW, rangeForm } from "./mock-data.mjs";
 
 // store.js reads localStorage at module load time (S.ui's default
 // managerId/watchlist/theme) - stub it before importing so the real engine
@@ -160,6 +160,17 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname.startsWith("/api")) {
     const withQuery = url.pathname + url.search;
+    // The Player Finder's gameweek range is generated rather than a
+    // fixed fixture - any from/to has to answer, not just one.
+    if (url.pathname === "/api/form" && url.searchParams.has("from")) {
+      const payload = rangeForm(
+        Number(url.searchParams.get("from")),
+        Number(url.searchParams.get("to"))
+      );
+      res.writeHead(200, { "Content-Type": TYPES[".json"] });
+      return res.end(JSON.stringify(payload));
+    }
+
     const body = MOCK[withQuery] ?? MOCK[url.pathname];
     if (body === undefined) {
       res.writeHead(404, { "Content-Type": TYPES[".json"] });

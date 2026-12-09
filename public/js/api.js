@@ -67,6 +67,13 @@ export const api = {
   bootstrap: () => get(`${BASE}/bootstrap`, { ttl: 60_000 }),
   fixtures: () => get(`${BASE}/fixtures`, { ttl: 300_000 }),
   form: (last = 6) => get(`${BASE}/form?last=${last}`, { ttl: 45_000 }),
+  /** Per-gameweek stats for every player over an explicit range, with the
+   *  richer fields (goals, assists, xg, xa, xgc, defensive contribution)
+   *  the trailing-window call leaves out. Cached longer than form(): a
+   *  past range cannot change, and re-fetching GW5-12 every 45 seconds
+   *  while someone reads the table is pure waste. */
+  formRange: (from, to) =>
+    get(`${BASE}/form?from=${from}&to=${to}`, { ttl: 10 * 60_000 }),
   live: (gw) => get(`${BASE}/live/${gw}`, { ttl: 25_000 }),
   entry: (id) => get(`${BASE}/entry/${id}`, { ttl: 60_000 }),
   picks: (id, gw) => get(`${BASE}/entry/${id}/picks/${gw}`, { ttl: 45_000 }),
