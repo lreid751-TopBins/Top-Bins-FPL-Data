@@ -5013,6 +5013,41 @@ check("clearing the range returns the season pool untouched", () => {
   return "back to season totals, note gone";
 });
 
+check("a server that does not understand ranges is refused, not rendered", async () => {
+  // The exact production state on 2026-12-08: the picker shipped with
+  // Deploy site, the edge function did not because its deploy failed on
+  // an expired token. The old function ignores from/to and answers with
+  // its trailing six gameweeks - close enough in shape to render, and
+  // completely wrong: last-six minutes under a "GW5-GW8" heading with
+  // xG, xA and defensive contribution all silently zero.
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const p = String(url).replace("http://localhost:3000", "");
+    if (p.startsWith("/api/form?") && p.includes("from=")) {
+      // the pre-range shape: no xg, no defcon, and the wrong gameweeks
+      return { ok: true, status: 200, json: async () => ({
+        gws: [9, 10, 11, 12, 13, 14], points: {}, minutes: {}, xgi: {}, current: 14,
+      }) };
+    }
+    return realFetch(url, init);
+  };
+  let threw = null;
+  try {
+    await storeMod.loadFormRange(5, 8);
+  } catch (e) {
+    threw = e;
+  } finally {
+    global.fetch = realFetch;
+  }
+  if (!threw) throw new Error("a pre-range server response was accepted");
+  if (threw.code !== "range_unsupported") throw new Error(`wrong error code: ${threw.code}`);
+  if (storeMod.formRange.data) throw new Error("the bad payload was stored anyway");
+  if (storeMod.playersInRange() !== storeMod.S.players) {
+    throw new Error("the pool was derived from a payload that was rejected");
+  }
+  return "pre-range response refused, pool left on season totals";
+});
+
 /* ---------------- Report ---------------- */
 console.log("");
 for (const [state, name, note] of results) {

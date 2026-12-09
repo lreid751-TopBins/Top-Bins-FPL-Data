@@ -494,8 +494,18 @@ function wire(root) {
       re();
       try {
         await loadFormRange(from, to);
-      } catch {
-        toast("Could not load that gameweek range. Showing season totals.", { kind: "error" });
+      } catch (err) {
+        // Separate messages on purpose: "not deployed yet" is a
+        // different thing for Marina to act on than "the network
+        // dropped", and one of them is not the reader's problem.
+        toast(
+          err?.code === "range_unsupported"
+            ? "Gameweek ranges are not live on the server yet. Showing season totals."
+            : "Could not load that gameweek range. Showing season totals.",
+          { kind: "error" }
+        );
+        u.scoutGwFrom = null;
+        u.scoutGwTo = null;
       }
       re();
     };

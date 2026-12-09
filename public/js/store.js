@@ -636,6 +636,32 @@ export async function loadFormRange(from, to) {
     // A slower earlier request must not overwrite a newer range the user
     // has since picked - check we are still the range being asked for.
     if (formRange.from !== from || formRange.to !== to) return null;
+
+    /* Verify the server actually understood the range before trusting a
+       word of it. An edge function from before ranges existed ignores
+       from/to entirely and answers with its trailing six gameweeks, and
+       the shapes are close enough to render: you get last-six minutes
+       and points sitting under a "GW5-GW8" heading, with xG, xA, goals,
+       assists and defensive contribution all silently zero because the
+       fields are simply absent. Wrong numbers that look right are worse
+       than an error, so this refuses rather than renders.
+
+       The richer fields are the tell - only the ranged shape carries
+       them. gws is checked too, since a clamped range legitimately
+       returns fewer gameweeks but must still start where we asked. */
+    const ranged =
+      payload && Array.isArray(payload.gws) && payload.gws.length > 0 &&
+      payload.xg && payload.xa && payload.defcon && payload.xgc;
+    const startsRight = ranged && payload.gws[0] === Math.min(from, payload.current || from);
+    if (!ranged || !startsRight) {
+      formRange.loading = false;
+      formRange.data = null;
+      const err = new Error("range_unsupported");
+      err.code = "range_unsupported";
+      formRange.error = err;
+      throw err;
+    }
+
     formRange.data = payload;
     formRange.loading = false;
     return payload;
