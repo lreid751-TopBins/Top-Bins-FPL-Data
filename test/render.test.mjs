@@ -4905,8 +4905,23 @@ check("the plot plate carries the whole chart, legend included", () => {
 
 check("the newsletter form renders nothing until a provider is configured", () => {
   const src = fs.readFileSync(path.join(root, "public/js/newsletter.js"), "utf8");
-  const endpoint = (src.match(/const ENDPOINT\s*=\s*"([^"]*)"/) || [])[1];
-  if (endpoint === undefined) throw new Error("newsletter.js has no ENDPOINT constant");
+  const formId = (src.match(/const KIT_FORM_ID\s*=\s*"([^"]*)"/) || [])[1];
+  if (formId === undefined) throw new Error("newsletter.js has no KIT_FORM_ID constant");
+  const endpoint = formId;
+
+  // Kit calls the address field email_address. "email" is accepted by
+  // the endpoint and silently ignored, and because the request is opaque
+  // under no-cors the page would cheerfully say "check your inbox" while
+  // subscribing nobody.
+  const fieldName = (src.match(/const FIELD\s*=\s*"([^"]*)"/) || [])[1];
+  if (fieldName !== "email_address") {
+    throw new Error(`Kit expects email_address, found "${fieldName}"`);
+  }
+  // An API key in a static page is readable by anyone who opens devtools.
+  // Match an actual assignment, not the words - the file discusses why a
+  // key must not be here, and saying so should not trip the check.
+  const keyAssign = src.match(/(api[_-]?key|secret|token)\s*[:=]\s*["'`][^"'`]{8,}["'`]/i);
+  if (keyAssign) throw new Error(`newsletter.js appears to carry a credential: ${keyAssign[0].slice(0, 30)}`);
 
   const home = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
   if (!/data-newsletter-host/.test(home)) throw new Error("no mount point on the front door");
@@ -4926,7 +4941,7 @@ check("the newsletter form renders nothing until a provider is configured", () =
     // self-mounts on import, which would touch the live document)
     if (host.children.length) throw new Error("host was populated with no endpoint");
   }
-  return endpoint ? `wired to ${endpoint.slice(0, 32)}` : "unconfigured, renders nothing - as intended";
+  return endpoint ? `wired to Kit form ${endpoint}` : "unconfigured, renders nothing - as intended";
 });
 
 check("the signup form is accessible and does not over-validate", () => {

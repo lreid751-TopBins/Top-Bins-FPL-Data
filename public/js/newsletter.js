@@ -13,19 +13,29 @@
    function route, and the form barely changes. It is a later decision,
    not a now one.
 
-   WIRING IT UP: fill in ENDPOINT and FIELD below with the values from
-   the provider's embed form, and the section appears. Until then it
-   does not render at all, because a signup box that cannot sign anyone
-   up is worse than no signup box.
+   WIRING IT UP: put the Kit form id in KIT_FORM_ID below and the
+   section appears. Until then it does not render at all, because a
+   signup box that cannot sign anyone up is worse than no signup box.
    ========================================================= */
 import { field, setButtonLoading, toast } from "./components.js";
 
-/** The provider's public form-submit URL. Public by design - it only
- *  accepts subscribes, so it is safe in a static page. */
-const ENDPOINT = "";
-/** The field name that provider expects for the address. Kit uses
- *  "email_address", Buttondown and beehiiv use "email". */
-const FIELD = "email";
+/**
+ * The numeric id of the Kit form, from its embed snippet - the digits in
+ * `.../forms/1234567/subscriptions`. Nothing secret: the endpoint only
+ * accepts subscribes, which is why it is safe in a static page and why
+ * no API key belongs anywhere near this file.
+ */
+const KIT_FORM_ID = "";
+
+/** Kit's public form endpoint. Overridable only so the shape can be
+ *  checked against a stub; leave it alone otherwise. */
+const KIT_ENDPOINT = (id) => `https://app.kit.com/forms/${id}/subscriptions`;
+
+const ENDPOINT = KIT_FORM_ID ? KIT_ENDPOINT(KIT_FORM_ID) : "";
+/** Kit names the address field email_address, not email. Getting this
+ *  wrong fails silently: the request is opaque under no-cors, so the
+ *  page says "check your inbox" and nothing was ever subscribed. */
+const FIELD = "email_address";
 
 const COPY = {
   eyebrow: "The weekly",
