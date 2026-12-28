@@ -6,6 +6,7 @@ import {
   createHandler, _resetMemory, validateDecision, validateSquad,
   buildForm,
   buildTeamStrength,
+  buildActivation,
   type Deps, type JournalRow, type NewDecision, type SquadRow, type NewSquad,
   type RatingRow, type NewRating,
 } from "./handler.ts";
@@ -198,6 +199,18 @@ function harness(overrides: Partial<Deps> = {}): Harness {
     },
     async journalCount(tokenHash) {
       return (journal.get(tokenHash) ?? []).length;
+    },
+    async journalOwnerTimes() {
+      const out: Array<{ token_hash: string; created_at: string }> = [];
+      for (const [hash, rows] of journal) {
+        for (const r of rows) out.push({ token_hash: hash, created_at: r.created_at });
+      }
+      return out;
+    },
+    async squadOwners() {
+      const out: Array<{ token_hash: string }> = [];
+      for (const [hash, rows] of squads) for (const _ of rows) out.push({ token_hash: hash });
+      return out;
     },
     async ratingInsert(row: NewRating) {
       const saved: RatingRow = {
@@ -1460,4 +1473,88 @@ Deno.test("team strength: a team with no finished matches is not invented", asyn
   assertEquals(Number.isFinite(out.atk[3]), true);
   assertEquals(Number.isFinite(out.dfn[3]), true);
   assertEquals(Math.abs(out.atk[3] - 1) < 0.35, true);
+});
+
+
+/* ---------------- The activation metric ---------------- */
+
+function activationDeps(
+  journalRows: Record<string, string[]>,
+  squadRows: string[] = [],
+): Deps {
+  const h = harness();
+  return {
+    ...h.deps,
+    async journalOwnerTimes() {
+      const out: Array<{ token_hash: string; created_at: string }> = [];
+      for (const [hash, times] of Object.entries(journalRows)) {
+        for (const t of times) out.push({ token_hash: hash, created_at: t });
+      }
+      return out;
+    },
+    async squadOwners() {
+      return squadRows.map((token_hash) => ({ token_hash }));
+    },
+  };
+}
+
+Deno.test("activation: the headline number is the share who came back", async () => {
+  // Four journals, two of which have a second entry.
+  const out = await buildActivation(activationDeps({
+    a: ["2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z"],
+    b: ["2026-12-01T10:00:00Z"],
+    c: ["2026-12-02T09:00:00Z", "2026-12-02T21:00:00Z", "2026-12-05T09:00:00Z"],
+    d: ["2026-12-04T08:00:00Z"],
+  }));
+  assertEquals(out.journals, 4);
+  assertEquals(out.returned, 2);
+  assertEquals(out.activation, 0.5);
+});
+
+Deno.test("activation: time to the second entry is measured from the FIRST, in order", async () => {
+  // Rows arrive in whatever order the database hands them over, so the
+  // gap has to be computed after sorting. Unsorted, this would report
+  // a negative number and the median would be meaningless.
+  const out = await buildActivation(activationDeps({
+    a: ["2026-12-03T10:00:00Z", "2026-12-01T10:00:00Z"], // deliberately reversed
+  }));
+  assertEquals(out.returned, 1);
+  assertEquals(out.medianHoursToSecond, 48);
+});
+
+Deno.test("activation: an empty journal table reports zero, not a divide by zero", async () => {
+  const out = await buildActivation(activationDeps({}));
+  assertEquals(out.journals, 0);
+  assertEquals(out.returned, 0);
+  assertEquals(out.activation, 0);
+  assertEquals(out.medianHoursToSecond, null);
+  assertEquals(Number.isFinite(out.medianEntries), true);
+});
+
+Deno.test("activation: the long tail is bucketed so a small group stays unidentifiable", async () => {
+  const many: Record<string, string[]> = {};
+  many.heavy = Array.from({ length: 23 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}T10:00:00Z`);
+  many.light = ["2026-12-01T10:00:00Z"];
+  const out = await buildActivation(activationDeps(many));
+  // 23 entries must not appear as its own bin - one person with an
+  // unusual count is identifiable from an aggregate.
+  assertEquals(out.distribution["23"], undefined);
+  assertEquals(out.distribution["10+"], 1);
+  assertEquals(out.distribution["1"], 1);
+});
+
+Deno.test("activation: squad-then-journal counts only owners who did both", async () => {
+  const out = await buildActivation(activationDeps(
+    { a: ["2026-12-01T10:00:00Z"], b: ["2026-12-01T10:00:00Z"] },
+    ["a", "a", "c"], // a saved two squads, c saved one and never journalled
+  ));
+  assertEquals(out.squadOwners, 2);   // distinct: a and c
+  assertEquals(out.squadThenJournal, 1); // only a did both
+});
+
+Deno.test("metrics route: refuses without the shared secret", async () => {
+  const h = harness();
+  const handle = createHandler(h.deps);
+  const res = await handle(new Request("https://x/fpl/metrics"));
+  assertEquals(res.status, 401);
 });

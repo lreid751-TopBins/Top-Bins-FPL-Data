@@ -92,6 +92,13 @@ export interface Deps {
   journalDelete: (tokenHash: string, id: string) => Promise<boolean>;
   /** How many decisions this token already holds. */
   journalCount: (tokenHash: string) => Promise<number>;
+  /** Every decision's owner and timestamp, nothing else - the raw
+   *  material for the activation metric. Hashes and times only: there is
+   *  nothing here that identifies a person, and nothing that needs to. */
+  journalOwnerTimes: () => Promise<Array<{ token_hash: string; created_at: string }>>;
+  /** Every squad's owner, for the overlap between saving a squad and
+   *  journalling a decision. */
+  squadOwners: () => Promise<Array<{ token_hash: string }>>;
   /** Store one Team Rater submission. */
   ratingInsert: (row: NewRating) => Promise<RatingRow>;
   /** Post one message to the community Discord channel. A no-op if no webhook is configured. */
@@ -552,6 +559,97 @@ export function validateDecision(input: unknown): Validated {
 }
 
 /* ---------------------------------------------------------------
+   The activation metric
+--------------------------------------------------------------- */
+
+/**
+ * The one number worth watching before any of the paid work: the share
+ * of people who log a SECOND journal entry.
+ *
+ * A first entry is curiosity. A second is the habit forming, and the
+ * habit is the whole product - a journal with one entry in it can never
+ * tell anyone anything about their own decisions. Everything downstream
+ * (accounts, the paywall, the members' edition) is worth building only
+ * if this number is not near zero.
+ *
+ * It needs no tracking code. Ownership is already a hash and every
+ * decision already carries its time, so the figure is a query over data
+ * that exists - which also means no cookie, no identifier, and nothing
+ * about a person leaving the browser that was not already there.
+ *
+ * Aggregated in here rather than in SQL deliberately: it reads two
+ * narrow columns and a metrics endpoint is not a hot path. Past a few
+ * tens of thousands of decisions this should become a Postgres function
+ * instead - at which point the shape below is what it has to return.
+ */
+export interface Activation {
+  journals: number;
+  returned: number;
+  activation: number;
+  medianEntries: number;
+  medianHoursToSecond: number | null;
+  distribution: Record<string, number>;
+  squadOwners: number;
+  squadThenJournal: number;
+  generatedAt: string;
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+export async function buildActivation(deps: Deps): Promise<Activation> {
+  const rows = await deps.journalOwnerTimes();
+  const byOwner = new Map<string, number[]>();
+  for (const r of rows) {
+    const t = Date.parse(r.created_at);
+    if (!Number.isFinite(t)) continue;
+    if (!byOwner.has(r.token_hash)) byOwner.set(r.token_hash, []);
+    byOwner.get(r.token_hash)!.push(t);
+  }
+
+  const journals = byOwner.size;
+  let returned = 0;
+  const entryCounts: number[] = [];
+  const gaps: number[] = [];
+  const distribution: Record<string, number> = {};
+
+  for (const times of byOwner.values()) {
+    times.sort((a, b) => a - b);
+    entryCounts.push(times.length);
+    if (times.length >= 2) {
+      returned += 1;
+      gaps.push((times[1] - times[0]) / 3_600_000);
+    }
+    // Bucketed, with everything past ten in one bin: the long tail is
+    // a handful of people and spelling out their exact counts would
+    // make a small group identifiable from an aggregate.
+    const bucket = times.length >= 10 ? "10+" : String(times.length);
+    distribution[bucket] = (distribution[bucket] ?? 0) + 1;
+  }
+
+  const squadRows = await deps.squadOwners().catch(() => []);
+  const squadSet = new Set(squadRows.map((r) => r.token_hash));
+  let squadThenJournal = 0;
+  for (const h of squadSet) if (byOwner.has(h)) squadThenJournal += 1;
+
+  return {
+    journals,
+    returned,
+    activation: journals ? Math.round((returned / journals) * 1000) / 1000 : 0,
+    medianEntries: median(entryCounts),
+    medianHoursToSecond: gaps.length ? Math.round(median(gaps) * 10) / 10 : null,
+    distribution,
+    squadOwners: squadSet.size,
+    squadThenJournal,
+    generatedAt: new Date(deps.now()).toISOString(),
+  };
+}
+
+/* ---------------------------------------------------------------
    Composed: opponent-adjusted team strength from match xG
 --------------------------------------------------------------- */
 
@@ -957,6 +1055,18 @@ export function createHandler(deps: Deps) {
 
       if (head === "squads") {
         return await handleSquads(req, deps, cors, rest[0]);
+      }
+
+      if (head === "metrics") {
+        // Same shared secret as the scheduled endpoints. Aggregates are
+        // not personal data, but they are Marina's business and nobody
+        // else's, and an open endpoint would hand a competitor her
+        // retention curve.
+        const key = req.headers.get("x-snapshot-key") ?? "";
+        if (!deps.snapshotKey || !(await safeEqual(key, deps.snapshotKey))) {
+          return json({ error: "unauthorized" }, 401, cors);
+        }
+        return json(await buildActivation(deps), 200, cors);
       }
 
       if (req.method === "POST" && head === "rate-team") {

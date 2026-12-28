@@ -221,6 +221,40 @@ const deps: Deps = {
     return Number.isFinite(total) ? total : 0;
   },
 
+  async journalOwnerTimes() {
+    // Two columns, nothing else. PostgREST caps a response at its
+    // configured maximum rows, so this pages rather than silently
+    // returning a truncated set and reporting a flattering number.
+    const out: Array<{ token_hash: string; created_at: string }> = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const res = await fetch(
+        `${REST}/decisions?select=token_hash,created_at&order=created_at.asc`,
+        { headers: { ...restHeaders, Range: `${from}-${from + PAGE - 1}` } }
+      );
+      if (!res.ok) break;
+      const page = (await res.json()) as Array<{ token_hash: string; created_at: string }>;
+      out.push(...page);
+      if (page.length < PAGE) break;
+    }
+    return out;
+  },
+
+  async squadOwners() {
+    const out: Array<{ token_hash: string }> = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const res = await fetch(`${REST}/squads?select=token_hash`, {
+        headers: { ...restHeaders, Range: `${from}-${from + PAGE - 1}` },
+      });
+      if (!res.ok) break;
+      const page = (await res.json()) as Array<{ token_hash: string }>;
+      out.push(...page);
+      if (page.length < PAGE) break;
+    }
+    return out;
+  },
+
   async ratingInsert(row: NewRating) {
     const res = await fetch(`${REST}/team_ratings`, {
       method: "POST",
